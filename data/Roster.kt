@@ -17,7 +17,7 @@ data class GainResult(val levelsGained: Int, val newMoves: List<Int>)
  */
 class CaughtPokemon(
     val uid: String,
-    val speciesId: Int,
+    speciesId: Int,
     level: Int = 1,
     exp: Int = 0,
     hp: Int? = null,
@@ -36,6 +36,12 @@ class CaughtPokemon(
             slots = o["slots"].list().map { it.int() }.toIntArray(),
         )
     }
+
+    /** Which species this is. Changes when it evolves. */
+    var speciesId: Int = speciesId; private set
+
+    /** Turns it into [target] (an evolution). Level, EXP, nickname, known moves and slots all stay. */
+    fun evolveTo(target: Int) { speciesId = target }
 
     init { require(slots.size == SLOT_COUNT); slots[0] = 0 }
 
@@ -83,8 +89,9 @@ class CaughtPokemon(
     // ---------------------------------------------------------------- learning
 
     /**
-     * Moves from the learnset this Pokemon doesn't know yet. LEVEL_UP moves are available once the level
-     * is reached; other methods (TM, tutor, egg...) are conditions that must be in [unlocked].
+     * Moves from the learnset this Pokemon doesn't know yet. Every move has an unlock level; LEVEL_UP moves
+     * are available once it is reached (TM moves unlock at level 40 for every Pokemon); egg and tutor moves
+     * also need their condition in [unlocked].
      */
     fun learnOptions(species: Species, unlocked: Set<LearnMethod> = emptySet()): List<LearnOption> =
         species.learnset.filter { it.moveId !in known }
@@ -95,15 +102,22 @@ class CaughtPokemon(
             }
             .sortedWith(compareBy({ !it.available }, { it.entry.method != LearnMethod.LEVEL_UP }, { it.entry.level }, { it.entry.moveId }))
 
+    private fun requiredLevel(e: LearnEntry) = if (e.method == LearnMethod.MACHINE) maxOf(e.level, PokedexLoader.TM_LEVEL) else e.level
+
     private fun isAvailable(e: LearnEntry, unlocked: Set<LearnMethod>) =
-        if (e.method == LearnMethod.LEVEL_UP) level >= e.level else e.method in unlocked
+        when (e.method) {
+            LearnMethod.LEVEL_UP -> level >= e.level
+            LearnMethod.MACHINE -> level >= requiredLevel(e)   // every TM move: level 40, no other condition
+            else -> level >= e.level && e.method in unlocked
+        }
 
     fun learn(moveId: Int, species: Species, unlocked: Set<LearnMethod> = emptySet()): LearnResult {
         if (moveId in known) return LearnResult.ALREADY_KNOWN
         val entries = species.learnset.filter { it.moveId == moveId }
         if (entries.isEmpty()) return LearnResult.NOT_IN_LEARNSET
         if (entries.any { isAvailable(it, unlocked) }) { known += moveId; return LearnResult.LEARNED }
-        return if (entries.all { it.method == LearnMethod.LEVEL_UP }) LearnResult.LEVEL_TOO_LOW else LearnResult.CONDITION_NOT_MET
+        if (entries.all { level < requiredLevel(it) }) return LearnResult.LEVEL_TOO_LOW
+        return LearnResult.CONDITION_NOT_MET
     }
 
     /** Forgets a move (also clears it from its slot). */

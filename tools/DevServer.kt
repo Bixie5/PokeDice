@@ -17,7 +17,7 @@ fun main(args: Array<String>) {
     val root = File(args[0])
     val port = args.getOrNull(1)?.toInt() ?: 8765
     val rosterFile = File(args.getOrNull(2) ?: "/tmp/pokedice-roster.json")
-    val dex = PokedexLoader.loadDir(File(root, "assets"))
+    val dex = PokedexLoader.loadDir(File(root, "assets"), true)
     val api = Api(dex, object : Api.Store {
         override fun load() = rosterFile.takeIf { it.exists() }?.readText()
         override fun save(text: String) = rosterFile.writeText(text)

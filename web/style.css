@@ -341,3 +341,9 @@ input[type=range] { width: 100%; accent-color: var(--accent); }
 #lightbox .lb-cap { color: #fff; font-weight: 700; margin-top: 12px; }
 #lightbox .lb-x { position: absolute; top: 14px; right: 14px; border: 0; background: rgba(255,255,255,.18); color: #fff; width: 40px; height: 40px; border-radius: 20px; font-size: 18px; }
 #dimg .d-img { pointer-events: auto; cursor: zoom-in; }
+
+.evo-opt { display: flex; align-items: center; gap: 12px; width: 100%; border: 0; border-radius: 18px; padding: 8px 12px; margin: 8px 0; background: var(--tb); color: var(--navy); font: inherit; text-align: left; }
+.evo-opt.off { opacity: .55; }
+.evo-opt img { width: 56px; height: 56px; object-fit: contain; }
+.evo-opt b { display: block; } .evo-opt small { display: block; opacity: .75; font-weight: 600; font-size: 12px; }
+.evo-arrow small { display: block; font-size: 10px; font-weight: 800; opacity: .7; }

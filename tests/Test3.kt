@@ -96,7 +96,7 @@ fun dataTests() {
     val bulb = dex.species(1)!!
     check("learn options: vine whip locked until L3", b.learnOptions(bulb).first { it.entry.moveId == 22 }.available.not())
     check("learn too early", b.learn(22, bulb) == LearnResult.LEVEL_TOO_LOW)
-    check("TM needs its condition", b.learn(86, bulb) == LearnResult.CONDITION_NOT_MET && b.learn(86, bulb, setOf(LearnMethod.MACHINE)) == LearnResult.LEARNED)
+    check("TM locked below level 40", b.level < 40 && b.learn(86, bulb) == LearnResult.LEVEL_TOO_LOW)
     check("not in learnset", b.learn(52, bulb) == LearnResult.NOT_IN_LEARNSET)
     check("already known", b.learn(33, bulb) == LearnResult.ALREADY_KNOWN)
     val g = b.gainExp(120 + 276, dex)   // L1->L2 (120), then L2->L3 needs 296: 276 not enough

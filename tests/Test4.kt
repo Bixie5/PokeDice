@@ -100,10 +100,10 @@ fun rosterApiTests(assetsDir: String) {
     val learn = p["learnable"].list().map { it.obj() }
     val lock = learn.first { it["method"] == "level_up" && it["ok"] == false }
     check("my: locked level-up move refused", err("learn", """{"uid":"$uid","move":${lock["id"]}}"""))
-    val tm = learn.first { it["method"] == "machine" }
-    check("my: TM refused without condition", err("learn", """{"uid":"$uid","move":${tm["id"]}}"""))
+    val tm = learn.first { it["method"] == "tutor" || it["method"] == "egg" }
+    check("my: egg/tutor move refused without condition", err("learn", """{"uid":"$uid","move":${tm["id"]}}"""))
     p = d("learn", """{"uid":"$uid","move":${tm["id"]},"conditionMet":true}""")
-    check("my: TM learned when condition confirmed", p["known"].list().any { it.obj()["id"] == tm["id"] })
+    check("my: egg/tutor move learned when condition confirmed", p["known"].list().any { it.obj()["id"] == tm["id"] })
     p = d("forget", """{"uid":"$uid","move":${tm["id"]}}""")
     check("my: forget removes move + slot", p["known"].list().none { it.obj()["id"] == tm["id"] } && p["slots"].list().none { it.obj()["move"]?.obj()?.get("id") == tm["id"] })
 

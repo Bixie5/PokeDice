@@ -40,6 +40,7 @@ class Api(private val dex: Pokedex, private val store: Store, teamSize: Int = 6)
         "setCaptureLevel" -> { roster.setCaptureLevel(a["level"].int()); save(); roster.captureLevel }
         "roster" -> rosterList()
         "pokemon" -> pokemonDetail(mine(a))
+        "evolve" -> evolve(a)
         "release" -> { val p = mine(a); val ok = roster.release(p.uid); save(); mapOf("released" to ok) }
         "teamAdd" -> { val ok = roster.addToTeam(mine(a).uid); save(); if (!ok) error("Team is full (${roster.teamSize})."); rosterList() }
         "teamRemove" -> { roster.removeFromTeam(mine(a).uid); save(); rosterList() }
@@ -188,7 +189,7 @@ class Api(private val dex: Pokedex, private val store: Store, teamSize: Int = 6)
             val cur = queue.removeFirst()
             val via = regionalVia[cur.name]?.let { formByName[it] }
             val variants = dex.formsOf(cur.id).map { formChip(it) }
-            nodes += mapOf("id" to cur.id, "n" to cur.displayName, "t" to cur.types.map { it.name.lowercase() }, "from" to cur.evolvesFromId,
+            nodes += mapOf("id" to cur.id, "n" to cur.displayName, "t" to cur.types.map { it.name.lowercase() }, "from" to cur.evolvesFromId, "lvl" to cur.evolvesAtLevel,
                 "variants" to variants, "via" to via?.id, "viaName" to via?.displayName, "art" to cur.artFlags)
             queue.addAll(children[cur.id].orEmpty())
         }
@@ -266,7 +267,11 @@ class Api(private val dex: Pokedex, private val store: Store, teamSize: Int = 6)
             },
             "known" to p.known.mapNotNull { id -> moveBrief(id)?.plus("slot" to (1..6).firstOrNull { p.slotMoveId(it) == id }) },
             "learnable" to p.learnOptions(s).mapNotNull { o ->
-                moveBrief(o.entry.moveId)?.plus(mapOf("method" to methodName(o.entry.method), "lvReq" to o.entry.level, "ok" to o.available))
+                moveBrief(o.entry.moveId)?.plus(mapOf("method" to methodName(o.entry.method), "lvReq" to o.entry.level, "ok" to o.available, "lvOk" to (p.level >= o.entry.level)))
+            },
+            "evolutions" to dex.species.filter { it.evolvesFromId == p.speciesId }.map { c ->
+                mapOf("id" to c.id, "n" to c.displayName, "t" to c.types.map { it.name.lowercase() }, "lvl" to c.evolvesAtLevel,
+                    "ok" to (c.evolvesAtLevel?.let { p.level >= it } ?: true))
             },
             "expToNextAbs" to p.expToNext, "maxLevel" to (p.level >= BattleMath.MAX_LEVEL),
         )
@@ -279,6 +284,18 @@ class Api(private val dex: Pokedex, private val store: Store, teamSize: Int = 6)
             SlotResult.LOCKED_SLOT -> error("Slot 1 is always nil. Moves go in slots 2-6.")
             SlotResult.NOT_KNOWN -> error("That move isn't known yet.")
         }
+        save(); return pokemonDetail(p)
+    }
+
+    /** Evolves one of the player's Pokemon: by level where the games use a level, otherwise [conditionMet] is needed (stone, trade...). */
+    private fun evolve(a: Map<String, Any?>): Any {
+        val p = mine(a)
+        val to = dex.species(a["to"].int()) ?: error("Unknown Pokemon.")
+        require(to.evolvesFromId == p.speciesId) { "That isn't an evolution of this Pokemon." }
+        val need = to.evolvesAtLevel
+        if (need != null) require(p.level >= need) { "${to.displayName} needs level $need (this Pokemon is level ${p.level})." }
+        else require(a["conditionMet"] == true) { "Confirm the evolution condition was met." }
+        p.evolveTo(to.id)
         save(); return pokemonDetail(p)
     }
 

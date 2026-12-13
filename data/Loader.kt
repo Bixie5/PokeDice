@@ -8,7 +8,45 @@ object PokedexLoader {
     private val METHODS = LearnMethod.values()          // order matches the builder: level-up, egg, tutor, machine
     private val STAT_KEYS = listOf("hp", "attack", "defense", "special-attack", "special-defense", "speed")
 
-    fun load(speciesJson: String, movesJson: String, formsJson: String? = null): Pokedex {
+    /**
+     * [levelsJson] = movelevels.json (tools/build_movelevels.py): replaces every Pokemon's learnset with its own
+     * table of 20 moves, each with the level it unlocks at (4 at level 1, then every 5 levels to 60, then 70-100).
+     */
+    fun load(speciesJson: String, movesJson: String, formsJson: String? = null, levelsJson: String? = null): Pokedex {
+        val dex = loadRaw(speciesJson, movesJson, formsJson)
+        return if (levelsJson == null) dex else applyLevels(dex, levelsJson)
+    }
+
+    /** TM moves can be learned by every Pokemon that has them from this level on. */
+    const val TM_LEVEL = 40
+
+    private fun applyLevels(dex: Pokedex, levelsJson: String): Pokedex {
+        val root = Json.parse(levelsJson).obj()
+        val tables = root["t"].obj().mapValues { (_, v) -> v.list().map { it.list() }.map { LearnEntry(it[0].int(), LearnMethod.LEVEL_UP, it[1].int()) } }
+        val same = root["same"].obj().mapKeys { it.key.toInt() }.mapValues { it.value.int() }
+        val evo = root["evo"]?.obj().orEmpty().mapKeys { it.key.toInt() }.mapValues { it.value.int() }
+        // species' own table (20 level-up moves) + all its TM moves (from TM_LEVEL) + egg/tutor moves (need a condition)
+        fun learnset(s: Species, table: List<LearnEntry>): List<LearnEntry> {
+            val inTable = table.map { it.moveId }.toSet()
+            val extra = s.learnset.filter { it.moveId !in inTable && it.method != LearnMethod.LEVEL_UP && it.method != LearnMethod.OTHER }
+                .groupBy { it.moveId }.map { (_, es) ->
+                    val e = es.firstOrNull { it.method == LearnMethod.MACHINE } ?: es.first()
+                    LearnEntry(e.moveId, e.method, if (e.method == LearnMethod.MACHINE) TM_LEVEL else 1)
+                }
+            return table + extra
+        }
+        val rebuilt = HashMap<Int, List<LearnEntry>>()
+        fun fix(s: Species): Species {
+            val key = if (tables.containsKey(s.id.toString())) s.id else (same[s.id] ?: s.speciesId)
+            val own = tables[key.toString()] ?: return s.copy(evolvesAtLevel = evo[s.id])
+            val src = if (key == s.id) s else (dex.species(key) ?: s)
+            val ls = rebuilt.getOrPut(key) { learnset(src, own) }
+            return s.copy(learnset = ls, evolvesAtLevel = evo[s.id])
+        }
+        return Pokedex(dex.species.map(::fix), dex.moves, dex.forms.map(::fix), dex.cosmetics.map(::fix), dex.patterns)
+    }
+
+    private fun loadRaw(speciesJson: String, movesJson: String, formsJson: String?): Pokedex {
         val moves = Json.parse(movesJson).list().map { parseMove(it.obj()) }.associateBy { it.id }
         val species = Json.parse(speciesJson).list().map { parseSpecies(it.obj()) }
         if (formsJson == null) return Pokedex(species, moves)
@@ -22,9 +60,11 @@ object PokedexLoader {
         return Pokedex(species, moves, forms, cosmetics, patterns)
     }
 
-    fun loadDir(dir: File): Pokedex {
+    /** [withLevels] applies movelevels.json (the real game rules); off, the PokeAPI learnsets are used as they are. */
+    fun loadDir(dir: File, withLevels: Boolean = false): Pokedex {
         val forms = File(dir, "forms.json").takeIf { it.exists() }?.readText(Charsets.UTF_8)
-        return load(File(dir, "species.json").readText(Charsets.UTF_8), File(dir, "moves.json").readText(Charsets.UTF_8), forms)
+        val levels = if (withLevels) File(dir, "movelevels.json").takeIf { it.exists() }?.readText(Charsets.UTF_8) else null
+        return load(File(dir, "species.json").readText(Charsets.UTF_8), File(dir, "moves.json").readText(Charsets.UTF_8), forms, levels)
     }
 
     private fun artFlags(o: Map<String, Any?>) = (if (o["ha"] != null) 1 else 0) or (if (o["oa"] != null) 2 else 0) or (if (o["sa"] != null) 4 else 0)

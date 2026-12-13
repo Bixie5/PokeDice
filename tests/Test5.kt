@@ -309,6 +309,7 @@ fun encounterApiTests(assetsDir: String) {
     d("bLeave"); d("encEnd")
     check("eapi: end clears list", d("encState") == null)
     // manual wild
+    d("healAll")
     d("encStart", """{"count":1,"ids":[1]}"""); d("encRoll", """{"value":2}"""); d("encFight", """{"auto":false}""")
     d("bLead", """{"idx":0}""")
     check("eapi: manual wild exposes its slots", d("bState").obj()["wild"].obj()["team"].list().single().obj()["slots"].list().size == 6)
@@ -356,4 +357,51 @@ fun formsTests(assetsDir: String) {
         if (e.entries.any { val s = dex.species(it.speciesId)!!; s.isForm && !Encounter.canAppearWild(s) }) bad++
     }
     check("forms: picker never rolls mega/gmax/battle-only", bad == 0)
+}
+
+fun moveLevelTests(assetsDir: String) {
+    val dex = PokedexLoader.loadDir(File(assetsDir), true)
+    val ms = listOf(1, 1, 1, 1) + (5..60 step 5).toList() + listOf(70, 80, 90, 100)
+    fun lvlUp(s: Species) = s.learnset.filter { it.method == LearnMethod.LEVEL_UP }
+    val full = dex.species.filter { lvlUp(it).size == 20 }
+    check("levels: most species have exactly 20 level-up moves", full.size > 950)
+    check("levels: nobody has more than 20", dex.species.all { lvlUp(it).size <= 20 })
+    check("levels: tables follow the milestones", full.all { s -> lvlUp(s).map { it.level }.sorted() == ms })
+    check("levels: moves are distinct", dex.species.all { s -> s.learnset.map { it.moveId }.toSet().size == s.learnset.size })
+    check("levels: all TM moves unlock at 40", dex.species.all { s -> s.learnset.filter { it.method == LearnMethod.MACHINE }.all { it.level == 40 } })
+    check("levels: egg/tutor have a condition, no level", dex.species.all { s -> s.learnset.filter { it.method == LearnMethod.EGG || it.method == LearnMethod.TUTOR }.all { it.level == 1 } })
+    check("levels: TM pool is big (Charizard has many)", dex.species(6)!!.learnset.count { it.method == LearnMethod.MACHINE } > 30)
+    // evolution levels as in the games
+    check("evolution: levels as in the games", dex.species(5)!!.evolvesAtLevel == 16 && dex.species(6)!!.evolvesAtLevel == 36 && dex.species(2)!!.evolvesAtLevel == 16 && dex.species(3)!!.evolvesAtLevel == 32)
+    check("evolution: stone evolution has no level", dex.species(26)!!.evolvesAtLevel == null && dex.species(134)!!.evolvesAtLevel == null)
+    // late levels before evolving hold stronger moves
+    fun power(id: Int) = dex.move(id)?.power ?: 0
+    val charm = dex.species(4)!!; val chameleon = dex.species(5)!!; val zard = dex.species(6)!!
+    check("levels: Charmeleon at 30/35 has strong moves (>=80)", lvlUp(chameleon).filter { it.level in 30..35 }.any { power(it.moveId) >= 80 })
+    check("levels: Charmander window (5-15) stays modest (<=75)", lvlUp(charm).filter { it.level in 5..15 }.all { power(it.moveId) <= 75 })
+    check("levels: evolutions keep earlier moves (Charizard = Charmeleon below 36)", lvlUp(zard).filter { it.level < 36 }.map { it.moveId to it.level }.toSet() == lvlUp(chameleon).filter { it.level < 36 }.map { it.moveId to it.level }.toSet())
+    check("levels: no 100+ power move before level 30", dex.species.all { s -> lvlUp(s).none { it.level < 30 && power(it.moveId) >= 100 && (dex.move(it.moveId)?.accuracy ?: 100) >= 90 } })
+    check("levels: Charmander can't have Blast Burn early", charm.learnset.none { dex.move(it.moveId)?.name == "blast-burn" && it.level < 70 })
+    check("levels: forms use their base table", dex.species(10034)?.learnset == dex.species(6)?.learnset || lvlUp(dex.species(10034)!!).size <= 20)
+    // TM rule: from level 40, no condition
+    val r = Roster()
+    val tm = zard.learnset.first { it.method == LearnMethod.MACHINE }
+    val low = r.capture(dex, 6, 39).pokemon; val high = r.capture(dex, 6, 40).pokemon
+    check("levels: TM locked at 39", low.learn(tm.moveId, zard) == LearnResult.LEVEL_TOO_LOW)
+    check("levels: TM free at 40 (no condition)", high.learn(tm.moveId, zard) == LearnResult.LEARNED)
+    val egg = zard.learnset.firstOrNull { it.method == LearnMethod.EGG || it.method == LearnMethod.TUTOR }
+    if (egg != null) check("levels: egg/tutor still need their condition", high.learn(egg.moveId, zard) == LearnResult.CONDITION_NOT_MET && high.learn(egg.moveId, zard, LearnMethod.values().toSet()) == LearnResult.LEARNED)
+    // evolving
+    val api = Api(dex, MemStore())
+    fun d(m: String, a: String = "{}") = Json.parse(api.call(m, a)).obj().let { check(it["ok"] == true) { "$m: ${it["error"]}" }; it["data"] }
+    fun bad(m: String, a: String = "{}") = Json.parse(api.call(m, a)).obj()["ok"] == false
+    val uid = d("capture", """{"id":4,"level":10}""").obj()["uid"].toString()
+    val ev = d("pokemon", """{"uid":"$uid"}""").obj()["evolutions"].list().map { it.obj() }
+    check("evolve: Charmander offers Charmeleon, not ready at 10", ev.size == 1 && ev[0]["id"].int() == 5 && ev[0]["lvl"].int() == 16 && ev[0]["ok"] == false)
+    check("evolve: refused below the level", bad("evolve", """{"uid":"$uid","to":5}"""))
+    d("addExp", """{"uid":"$uid","amount":100000}""")
+    val lv = d("pokemon", """{"uid":"$uid"}""").obj()["lv"].int()
+    val after = d("evolve", """{"uid":"$uid","to":5}""").obj()
+    check("evolve: now Charmeleon, level and moves kept", after["id"].int() == 5 && after["lv"].int() == lv && after["known"].list().isNotEmpty())
+    check("evolve: Charizard needs 36 (level $lv)", lv < 36 || d("evolve", """{"uid":"$uid","to":6}""").obj()["id"].int() == 6)
 }

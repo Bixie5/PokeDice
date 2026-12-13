@@ -25,6 +25,8 @@ data class Species(
     val baseStats: Map<String, Int> = emptyMap(),
     val abilities: List<String> = emptyList(),
     val evolvesFromId: Int? = null,
+    /** Level at which its pre-evolution turns into it (Charizard 36), or null for stone/trade/friendship evolutions. */
+    val evolvesAtLevel: Int? = null,
     val learnset: List<LearnEntry> = emptyList(),
     /** Official English name ("Mr. Mime"); empty = derive from [name]. */
     val label: String = "",
