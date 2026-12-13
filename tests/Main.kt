@@ -216,5 +216,13 @@ fun main() {
     dataTests()
     realDataTests("/home/claude/PokeDice/assets")
     apiTests("/home/claude/PokeDice/assets")
+    rosterApiTests("/home/claude/PokeDice/assets")
+    battleTests("/home/claude/PokeDice/assets")
+    linkTests("/home/claude/PokeDice/assets")
+    battleApiTests("/home/claude/PokeDice/assets")
+    healAllTest("/home/claude/PokeDice/assets")
+    expSplitTest("/home/claude/PokeDice/assets")
+    encounterTests("/home/claude/PokeDice/assets")
+    encounterApiTests("/home/claude/PokeDice/assets")
     println(if (fails == 0) "\nALL PASSED" else "\n$fails FAILED")
 }

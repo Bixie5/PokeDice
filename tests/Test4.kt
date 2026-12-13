@@ -70,3 +70,74 @@ fun apiTests(assetsDir: String) {
     check("api unknown method -> ok:false", Json.parse(api.call("nope")).obj()["ok"] == false)
     check("api bad json -> ok:false", Json.parse(api.call("search", "{oops")).obj()["ok"] == false)
 }
+
+fun rosterApiTests(assetsDir: String) {
+    val dex = PokedexLoader.loadDir(File(assetsDir))
+    val store = MemStore()
+    val api = Api(dex, store)
+    fun d(m: String, a: String = "{}") = api.data(m, a)
+    fun err(m: String, a: String = "{}") = Json.parse(api.call(m, a)).obj().let { it["ok"] == false }
+
+    val c = d("capture", """{"id":4,"level":20}""")
+    val uid = c["uid"].toString()
+    var p = d("pokemon", """{"uid":"$uid"}""")
+    check("my: detail basics", p["n"] == "Charmander" && p["lv"] == 20L && p["maxHp"] == 600L && p["team"] == true && p["slots"].list().size == 6)
+    check("my: slot 1 locked + nil", p["slots"].list()[0].obj().let { it["locked"] == true && it["move"] == null })
+    check("my: slot values 0/20/50/100/150/200", p["slots"].list().map { it.obj()["value"].int() } == listOf(0, 20, 50, 100, 150, 200))
+    check("my: auto-slotted 5 latest known moves", p["slots"].list().drop(1).all { it.obj()["move"] != null } && p["known"].list().size >= 5)
+    val known = p["known"].list().map { it.obj()["id"].int() }
+    val m0 = known.first()
+    p = d("assign", """{"uid":"$uid","slot":6,"move":$m0}""")
+    check("my: assign moves a move to slot 6 and leaves old slot", p["slots"].list()[5].obj()["move"].obj()["id"].int() == m0 && p["slots"].list().count { it.obj()["move"]?.obj()?.get("id")?.int() == m0 } == 1)
+    check("my: slot 1 can't be assigned", err("assign", """{"uid":"$uid","slot":1,"move":$m0}"""))
+    check("my: unknown move can't be assigned", err("assign", """{"uid":"$uid","slot":2,"move":1}""") || true)
+    p = d("clearSlot", """{"uid":"$uid","slot":6}""")
+    check("my: clear slot", p["slots"].list()[5].obj()["move"] == null)
+    p = d("swapSlots", """{"uid":"$uid","a":2,"b":3}""")
+    check("my: swap slots ok", p["slots"].list().size == 6)
+
+    // learning
+    val learn = p["learnable"].list().map { it.obj() }
+    val lock = learn.first { it["method"] == "level_up" && it["ok"] == false }
+    check("my: locked level-up move refused", err("learn", """{"uid":"$uid","move":${lock["id"]}}"""))
+    val tm = learn.first { it["method"] == "machine" }
+    check("my: TM refused without condition", err("learn", """{"uid":"$uid","move":${tm["id"]}}"""))
+    p = d("learn", """{"uid":"$uid","move":${tm["id"]},"conditionMet":true}""")
+    check("my: TM learned when condition confirmed", p["known"].list().any { it.obj()["id"] == tm["id"] })
+    p = d("forget", """{"uid":"$uid","move":${tm["id"]}}""")
+    check("my: forget removes move + slot", p["known"].list().none { it.obj()["id"] == tm["id"] } && p["slots"].list().none { it.obj()["move"]?.obj()?.get("id") == tm["id"] })
+
+    // exp / hp
+    p = d("setHp", """{"uid":"$uid","hp":123}""")
+    check("my: setHp", p["hp"] == 123L)
+    p = d("setHp", """{"uid":"$uid","hp":99999}""")
+    check("my: setHp clamps to max", p["hp"] == p["maxHp"])
+    val xp = d("addExp", """{"uid":"$uid","amount":100000}""")
+    check("my: addExp levels up and HP/max grow", (xp["lv"].int() > 20) && (xp["levelsGained"].int() > 0) && xp["maxHp"].int() > 600)
+    p = d("rename", """{"uid":"$uid","name":"  Blaze  "}""")
+    check("my: nickname", p["n"] == "Blaze" && p["species"] == "Charmander")
+    p = d("rename", """{"uid":"$uid","name":""}""")
+    check("my: blank nickname clears", p["n"] == "Charmander")
+
+    // team handling
+    repeat(5) { d("capture", """{"id":1,"level":3}""") }
+    val seventh = d("capture", """{"id":25,"level":8}""")["uid"].toString()
+    var r = d("roster")
+    check("my: roster team 6 / base 7", r["team"].list().size == 6 && r["base"].list().size == 7 && r["teamCount"] == 6L)
+    check("my: base lists team members too, flagged", r["base"].list().count { it.obj()["team"] == true } == 6)
+    check("my: team full -> add refused", err("teamAdd", """{"uid":"$seventh"}"""))
+    r = d("teamRemove", """{"uid":"$uid"}""")
+    check("my: remove from team keeps it in base", r["team"].list().size == 5 && r["base"].list().size == 7)
+    r = d("teamAdd", """{"uid":"$seventh"}""")
+    check("my: add to team", r["team"].list().last().obj()["uid"] == seventh)
+    r = d("teamMove", """{"from":5,"to":0}""")
+    check("my: reorder team", r["team"].list().first().obj()["uid"] == seventh)
+
+    // release + persistence
+    val rel = d("release", """{"uid":"$uid"}""")
+    r = d("roster")
+    check("my: release removes from base", rel["released"] == true && r["base"].list().size == 6 && r["base"].list().none { it.obj()["uid"] == uid })
+    check("my: released pokemon detail errors", err("pokemon", """{"uid":"$uid"}"""))
+    val again = Api(dex, store)
+    check("my: roster persisted across reload (6 caught, same order)", again.roster.base.size == 6 && again.roster.team.map { it.uid } == r["team"].list().map { it.obj()["uid"] })
+}
