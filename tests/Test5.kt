@@ -318,3 +318,42 @@ fun encounterApiTests(assetsDir: String) {
     check("eapi: both picked -> turn resolves", d("bState").obj()["view"].obj()["turn"].int() == 2 || d("bState").obj()["view"].obj()["over"] == true)
     d("bLeave")
 }
+
+fun formsTests(assetsDir: String) {
+    val dex = PokedexLoader.loadDir(File(assetsDir))
+    val store = MemStore(); val api = Api(dex, store)
+    fun d(m: String, a: String = "{}") = Json.parse(api.call(m, a)).obj().let { check(it["ok"] == true) { "$m: ${it["error"]}" }; it["data"] }
+    check("forms: counts", dex.species.size == 1025 && dex.forms.size == 291 && dex.cosmetics.size == 35)
+    check("forms: kinds present", listOf("mega", "primal", "gmax", "regional", "other").all { k -> dex.forms.any { it.formKind == k } })
+    check("forms: ids resolve", dex.species(10161)?.speciesId == 52 && dex.species(10161)?.region == "galar")
+    check("forms: default search hides forms", d("search", """{"q":"meowth"}""").obj()["items"].list().size == 1)
+    val withForms = d("search", """{"q":"meowth","forms":true}""").obj()["items"].list().map { it.obj() }
+    check("forms: toggle shows alternate forms after base", withForms.size >= 3 && withForms[0]["id"].int() == 52 && withForms.drop(1).all { it["dex"].int() == 52 })
+    val megas = d("search", """{"formKinds":["mega"]}""").obj()["items"].list()
+    check("forms: kind filter", megas.size == dex.forms.count { it.formKind == "mega" })
+    val g = d("species", """{"id":10161}""").obj()
+    check("forms: detail of a form", g["dex"].int() == 52 && g["kind"] == "regional" && g["forms"].list().size >= 2)
+    val ev = g["evolution"].obj()
+    val nodes = ev["nodes"].list().map { it.obj() }
+    check("forms: form page shows species chain", nodes.any { it["id"].int() == 52 } && nodes.any { it["id"].int() == 53 })
+    val persian = nodes.first { it["id"].int() == 53 }
+    check("forms: variants on chain nodes", nodes.first { it["id"].int() == 52 }["variants"].list().any { it.obj()["id"].int() == 10161 })
+    val perr = d("species", """{"id":863}""").obj()["evolution"].obj()["nodes"].list().map { it.obj() }.first { it["id"].int() == 863 }
+    check("forms: perrserker evolves via galarian meowth", perr["via"].int() == 10161 && persian["via"] == null)
+    val pika = d("species", """{"id":25}""").obj()["cosmetic"].list()
+    check("forms: pikachu cosmetic forms listed", pika.size >= 10 && pika.any { it.obj()["id"] != null })
+    val viv = d("species", """{"id":666}""").obj()["cosmetic"].list()
+    check("forms: vivillion patterns listed", viv.size >= 18 && viv.all { it.obj()["stem"] != null })
+    // random picker: only wild-capable forms, never mega / battle-only
+    val info = EvolutionInfo(dex)
+    check("forms: stage follows species", info.stage(10161) == 1 && info.root(10161) == 52)
+    check("forms: mega cannot be nominated", Encounter.nominationProblem(dex, info, dex.forms.first { it.formKind == "mega" }.id) != null)
+    check("forms: galarian meowth can be nominated", Encounter.nominationProblem(dex, info, 10161) == null)
+    val rng = kotlin.random.Random(5)
+    var bad = 0
+    repeat(300) {
+        val e = Encounter.generate(dex, info, emptyList(), emptyList(), listOf(1), rng)
+        if (e.entries.any { val s = dex.species(it.speciesId)!!; s.isForm && !Encounter.canAppearWild(s) }) bad++
+    }
+    check("forms: picker never rolls mega/gmax/battle-only", bad == 0)
+}

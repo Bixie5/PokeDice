@@ -8,14 +8,42 @@ object PokedexLoader {
     private val METHODS = LearnMethod.values()          // order matches the builder: level-up, egg, tutor, machine
     private val STAT_KEYS = listOf("hp", "attack", "defense", "special-attack", "special-defense", "speed")
 
-    fun load(speciesJson: String, movesJson: String): Pokedex {
+    fun load(speciesJson: String, movesJson: String, formsJson: String? = null): Pokedex {
         val moves = Json.parse(movesJson).list().map { parseMove(it.obj()) }.associateBy { it.id }
         val species = Json.parse(speciesJson).list().map { parseSpecies(it.obj()) }
-        return Pokedex(species, moves)
+        if (formsJson == null) return Pokedex(species, moves)
+        val base = species.associateBy { it.id }
+        val root = Json.parse(formsJson).obj()
+        val forms = root["forms"].list().mapNotNull { parseForm(it.obj(), base, false) }
+        val cosmetics = root["cosmetic"].list().mapNotNull { parseForm(it.obj(), base, true) }
+        val patterns = root["patterns"].list().map { it.obj() }.map { o ->
+            Pattern(o["sp"].int(), (o["fid"] as String?).orEmpty(), o["cn"].str(), o["df"] != null, artFlags(o))
+        }
+        return Pokedex(species, moves, forms, cosmetics, patterns)
     }
 
-    fun loadDir(dir: File): Pokedex =
-        load(File(dir, "species.json").readText(Charsets.UTF_8), File(dir, "moves.json").readText(Charsets.UTF_8))
+    fun loadDir(dir: File): Pokedex {
+        val forms = File(dir, "forms.json").takeIf { it.exists() }?.readText(Charsets.UTF_8)
+        return load(File(dir, "species.json").readText(Charsets.UTF_8), File(dir, "moves.json").readText(Charsets.UTF_8), forms)
+    }
+
+    private fun artFlags(o: Map<String, Any?>) = (if (o["ha"] != null) 1 else 0) or (if (o["oa"] != null) 2 else 0) or (if (o["sa"] != null) 4 else 0)
+
+    private fun parseForm(o: Map<String, Any?>, base: Map<Int, Species>, cosmetic: Boolean): Species? {
+        val b = base[o["sp"].int()] ?: return null
+        val st = o["st"].list().map { it.int() }
+        val learn = if (o["ls"] != null) o["ls"].list().map { it.int() }.chunked(3).map { (m, c, l) -> LearnEntry(m, METHODS[c], l) } else b.learnset
+        return Species(
+            id = o["id"].int(), name = o["n"].str(), label = o["dn"].str(),
+            generation = o["g"].intOrNull() ?: b.generation, types = o["t"].list().map { PType.parse(it.str()) },
+            legendary = b.legendary, mythical = b.mythical, baby = false, genus = b.genus, summary = b.summary,
+            heightDm = o["h"].int(), weightHg = o["w"].int(), baseStats = STAT_KEYS.zip(st).toMap(),
+            abilities = o["ab"].list().map { it.str() }, evolvesFromId = null, learnset = learn,
+            speciesId = b.id, formKind = if (cosmetic) "cosmetic" else o["k"].str(),
+            region = (o["r"] as String?).orEmpty(), battleOnly = o["bo"] != null, artFlags = artFlags(o),
+            cosmeticName = if (cosmetic) (o["cn"] as String?).orEmpty() else "",
+        )
+    }
 
     private fun parseSpecies(o: Map<String, Any?>): Species {
         val st = o["st"].list().map { it.int() }

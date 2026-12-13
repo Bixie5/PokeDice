@@ -3,8 +3,22 @@ package pokedice.data
 import pokedice.core.PType
 
 /** Read-only Pokedex: every species and move, with the search / filter / sort the menu needs. */
-class Pokedex(val species: List<Species>, val moves: Map<Int, MoveData>) {
-    private val byId = species.associateBy { it.id }
+class Pokedex(
+    val species: List<Species>, val moves: Map<Int, MoveData>,
+    /** Alternate forms with their own page (mega, regional...). [species] stays the plain 1..1025 list. */
+    val forms: List<Species> = emptyList(),
+    /** Cosmetic forms that have their own id (Pikachu caps...): reachable by id, shown on the About page. */
+    val cosmetics: List<Species> = emptyList(),
+    val patterns: List<Pattern> = emptyList(),
+) {
+    private val byId = (species + forms + cosmetics).associateBy { it.id }
+    private val formsBySpecies = forms.groupBy { it.speciesId }
+    private val cosmeticsBySpecies = cosmetics.groupBy { it.speciesId }
+    private val patternsBySpecies = patterns.groupBy { it.speciesId }
+
+    fun formsOf(speciesId: Int): List<Species> = formsBySpecies[speciesId].orEmpty()
+    fun cosmeticsOf(speciesId: Int): List<Species> = cosmeticsBySpecies[speciesId].orEmpty()
+    fun patternsOf(speciesId: Int): List<Pattern> = patternsBySpecies[speciesId].orEmpty()
 
     fun species(id: Int): Species? = byId[id]
     fun move(id: Int): MoveData? = moves[id]
@@ -24,23 +38,32 @@ class Pokedex(val species: List<Species>, val moves: Map<Int, MoveData>) {
         val allTypes: Boolean = false,
         val rarity: Set<Rarity> = emptySet(),
         val query: String = "",
+        /** Also list alternate forms (after their base species). */
+        val showForms: Boolean = false,
+        /** With forms shown: only these kinds (mega, primal, gmax, regional, other). Empty = every kind. Non-empty hides plain species. */
+        val formKinds: Set<String> = emptySet(),
     )
 
     fun search(filter: Filter = Filter(), sort: SortKey = SortKey.NUMBER, descending: Boolean = false): List<Species> {
         val q = filter.query.trim().lowercase().removePrefix("#")
         val qNum = q.toIntOrNull()
-        val out = species.filter { s ->
+        val pool = when {
+            filter.formKinds.isNotEmpty() -> forms.filter { it.formKind in filter.formKinds }
+            filter.showForms -> species + forms
+            else -> species
+        }
+        val out = pool.filter { s ->
             (filter.generations.isEmpty() || s.generation in filter.generations) &&
                 (filter.types.isEmpty() ||
                     if (filter.allTypes) s.types.containsAll(filter.types) else s.types.any { it in filter.types }) &&
                 (filter.rarity.isEmpty() ||
                     (Rarity.LEGENDARY in filter.rarity && s.legendary) || (Rarity.MYTHICAL in filter.rarity && s.mythical)) &&
-                (q.isEmpty() || (qNum != null && s.id == qNum) || s.name.lowercase().contains(q) ||
+                (q.isEmpty() || (qNum != null && s.speciesId == qNum) || s.name.lowercase().contains(q) ||
                     s.displayName.lowercase().contains(q))
         }
         val sorted = when (sort) {
-            SortKey.NUMBER -> out.sortedBy { it.id }
-            SortKey.NAME -> out.sortedBy { it.name }
+            SortKey.NUMBER -> out.sortedWith(compareBy({ it.speciesId }, { it.id }))
+            SortKey.NAME -> out.sortedWith(compareBy({ it.displayName }, { it.id }))
             SortKey.TYPE -> out.sortedWith(compareBy({ it.types.first() }, { it.id }))
             SortKey.STATS -> out.sortedWith(compareBy({ it.baseStatTotal }, { it.id }))
         }

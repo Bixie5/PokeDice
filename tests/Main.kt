@@ -224,5 +224,6 @@ fun main() {
     expSplitTest("/home/claude/PokeDice/assets")
     encounterTests("/home/claude/PokeDice/assets")
     encounterApiTests("/home/claude/PokeDice/assets")
+    formsTests("/home/claude/PokeDice/assets")
     println(if (fails == 0) "\nALL PASSED" else "\n$fails FAILED")
 }

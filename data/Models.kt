@@ -28,7 +28,18 @@ data class Species(
     val learnset: List<LearnEntry> = emptyList(),
     /** Official English name ("Mr. Mime"); empty = derive from [name]. */
     val label: String = "",
+    /** Dex number of the species this entry belongs to (forms keep their own PokeAPI id in [id]). */
+    val speciesId: Int = id,
+    /** "" for a normal species; otherwise mega, primal, gmax, regional, other, or cosmetic. */
+    val formKind: String = "",
+    val region: String = "",
+    val battleOnly: Boolean = false,
+    /** Which artwork exists for this id: 1 = HOME render, 2 = official artwork, 4 = plain sprite. */
+    val artFlags: Int = 0,
+    /** For cosmetic forms: the label shown on the About page. */
+    val cosmeticName: String = "",
 ) {
+    val isForm: Boolean get() = formKind.isNotEmpty()
     /** Legendary and mythical Pokemon are treated alike by the battle rules. */
     val isLegendary: Boolean get() = legendary || mythical
     val baseStatTotal: Int get() = baseStats.values.sum()
@@ -57,7 +68,18 @@ data class MoveData(
     val healingPercent: Int = 0,
     /** Official English name ("Double-Edge"); empty = derive from [name]. */
     val label: String = "",
+    /** Dex number of the species this entry belongs to (forms keep their own PokeAPI id in [id]). */
+    val speciesId: Int = id,
+    /** "" for a normal species; otherwise mega, primal, gmax, regional, other, or cosmetic. */
+    val formKind: String = "",
+    val region: String = "",
+    val battleOnly: Boolean = false,
+    /** Which artwork exists for this id: 1 = HOME render, 2 = official artwork, 4 = plain sprite. */
+    val artFlags: Int = 0,
+    /** For cosmetic forms: the label shown on the About page. */
+    val cosmeticName: String = "",
 ) {
+    val isForm: Boolean get() = formKind.isNotEmpty()
     val displayName: String get() = label.ifEmpty { name.split('-').joinToString(" ") { w -> w.replaceFirstChar { it.uppercase() } } }
 
     /**
@@ -85,4 +107,10 @@ data class MoveData(
         if (healingPercent > 0) fx += Effect.HealPercent(healingPercent)
         return MoveSpec(displayName, type, category, accuracy ?: 100, fx)
     }
+}
+
+/** A cosmetic variant that shares its Pokemon's id (Vivillon patterns, Unown letters, Alcremie flavours...). */
+data class Pattern(val speciesId: Int, val formId: String, val name: String, val isDefault: Boolean, val artFlags: Int) {
+    /** File name stem of its artwork in the sprite repo, e.g. "666-fancy". */
+    val stem: String get() = if (isDefault || formId.isEmpty()) "$speciesId" else "$speciesId-$formId"
 }

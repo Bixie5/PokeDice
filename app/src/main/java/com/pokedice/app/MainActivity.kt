@@ -37,7 +37,7 @@ class MainActivity : Activity() {
 
         val read = { name: String -> assets.open(name).bufferedReader(Charsets.UTF_8).use { it.readText() } }
         val rosterFile = File(filesDir, "roster.json")
-        api = Api(PokedexLoader.load(read("species.json"), read("moves.json")), object : Api.Store {
+        api = Api(PokedexLoader.load(read("species.json"), read("moves.json"), read("forms.json")), object : Api.Store {
             override fun load(): String? = if (rosterFile.exists()) rosterFile.readText() else null
             override fun save(text: String) {
                 // write to a temp file first so a crash mid-save can't corrupt the roster

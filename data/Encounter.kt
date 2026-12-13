@@ -16,6 +16,10 @@ class EvolutionInfo(private val dex: Pokedex) {
             stageOf[s.id] = st; rootOf[s.id] = cur.id
             lengthOfRoot.merge(cur.id, st, ::maxOf)
         }
+        // Alternate forms sit at the same stage as the species they belong to.
+        for (f in dex.forms + dex.cosmetics) {
+            stageOf[f.id] = stageOf[f.speciesId] ?: 1; rootOf[f.id] = rootOf[f.speciesId] ?: f.speciesId
+        }
     }
 
     fun stage(id: Int) = stageOf[id] ?: 1
@@ -74,9 +78,13 @@ class Encounter(val entries: List<Entry>, val nominated: List<Int>) {
             return e
         }
 
+        /** Megas, Primals, Gigantamax and other battle-only forms never show up as wild Pokemon. */
+        fun canAppearWild(s: Species) = !s.isForm || (s.formKind in setOf("regional", "other") && !s.battleOnly)
+
         /** Why [id] can't be nominated, or null if it can (only base forms may be nominated). */
         fun nominationProblem(dex: Pokedex, info: EvolutionInfo, id: Int): String? {
             val s = dex.species(id) ?: return "Unknown Pokemon."
+            if (s.isForm && !canAppearWild(s)) return "${s.displayName} is a battle-only form and never appears in the wild."
             if (info.isBase(id)) return null
             val base = dex.species(info.root(id))?.displayName ?: "its base form"
             return "${s.displayName} is an evolution of $base. Only base forms can be nominated."
@@ -91,11 +99,12 @@ class Encounter(val entries: List<Entry>, val nominated: List<Int>) {
             val maxLevel = (8 + (team.maxOfOrNull { it.level } ?: 0)).coerceAtMost(BattleMath.MAX_LEVEL)
             fun level() = rng.nextInt(1, maxLevel + 1)
 
-            val regular = dex.species.filter { !it.isLegendary }
+            val wild = dex.species + dex.forms.filter { canAppearWild(it) }
+            val regular = wild.filter { !it.isLegendary }
             val basePool = regular.filter { info.isBase(it.id) }
             val secondPool = regular.filter { info.isSecond(it.id) }
             val thirdPool = regular.filter { info.isThird(it.id) }
-            val rarePool = dex.species.filter { it.isLegendary }
+            val rarePool = wild.filter { it.isLegendary }
 
             val used = nominated.toMutableSet()
             fun pick(pool: List<Species>): Species? = pool.filter { it.id !in used }.randomOrNull(rng)?.also { used += it.id }

@@ -88,7 +88,7 @@ class Api(private val dex: Pokedex, private val store: Store, teamSize: Int = 6)
     // ---------------------------------------------------------------- meta + search
 
     private fun meta() = mapOf(
-        "species" to dex.species.size, "moves" to dex.moves.size,
+        "species" to dex.species.size, "forms" to dex.forms.size, "moves" to dex.moves.size,
         "generations" to dex.species.map { it.generation }.distinct().sorted(),
         "types" to PType.values().map { it.name.lowercase() },
         "captureLevel" to roster.captureLevel, "teamSize" to roster.teamSize, "teamCount" to roster.team.size,
@@ -102,12 +102,14 @@ class Api(private val dex: Pokedex, private val store: Store, teamSize: Int = 6)
             allTypes = a["allTypes"] == true,
             rarity = (a["rarity"] as List<*>?).orEmpty().map { Pokedex.Rarity.valueOf(it.str().uppercase()) }.toSet(),
             query = (a["q"] as String?).orEmpty(),
+            showForms = a["forms"] == true,
+            formKinds = (a["formKinds"] as List<*>?).orEmpty().map { it.str() }.toSet(),
         )
         val sort = (a["sort"] as String?)?.let { Pokedex.SortKey.valueOf(it.uppercase()) } ?: Pokedex.SortKey.NUMBER
         val found = dex.search(filter, sort, a["desc"] == true)
         return mapOf("total" to found.size, "items" to found.map {
-            mapOf("id" to it.id, "n" to it.displayName, "t" to it.types.map { t -> t.name.lowercase() }, "g" to it.generation,
-                "lg" to it.legendary, "my" to it.mythical)
+            mapOf("id" to it.id, "dex" to it.speciesId, "n" to it.displayName, "t" to it.types.map { t -> t.name.lowercase() }, "g" to it.generation,
+                "lg" to it.legendary, "my" to it.mythical, "kind" to it.formKind, "region" to it.region)
         })
     }
 
@@ -123,7 +125,9 @@ class Api(private val dex: Pokedex, private val store: Store, teamSize: Int = 6)
         fun group(method: LearnMethod) = s.learnset.filter { it.method == method }.mapNotNull { brief(it) }
             .sortedWith(compareBy({ it["lv"] as Int }, { it["n"] as String }))
         return mapOf(
-            "id" to s.id, "n" to s.displayName, "g" to s.generation, "t" to s.types.map { it.name.lowercase() },
+            "id" to s.id, "dex" to s.speciesId, "kind" to s.formKind, "region" to s.region, "battleOnly" to s.battleOnly,
+            "art" to s.artFlags, "forms" to formsList(s), "cosmetic" to cosmeticList(s),
+            "n" to s.displayName, "g" to s.generation, "t" to s.types.map { it.name.lowercase() },
             "lg" to s.legendary, "my" to s.mythical, "bb" to s.baby,
             "genus" to s.genus, "summary" to s.summary,
             "heightM" to s.heightDm / 10.0, "weightKg" to s.weightHg / 10.0,
@@ -139,18 +143,56 @@ class Api(private val dex: Pokedex, private val store: Store, teamSize: Int = 6)
         )
     }
 
-    /** The whole evolution family as a flat list; each node says which node it evolves from. */
-    private fun evolution(s: Species): Map<String, Any?> {
+    private fun formChip(f: Species) = mapOf(
+        "id" to f.id, "n" to f.displayName, "kind" to f.formKind, "region" to f.region, "art" to f.artFlags,
+        "t" to f.types.map { it.name.lowercase() },
+    )
+
+    /** Every real alternate form of this Pokemon's species (the base species first), for the form strip on its page. */
+    private fun formsList(s: Species): List<Map<String, Any?>> {
+        val fs = dex.formsOf(s.speciesId)
+        if (fs.isEmpty()) return emptyList()
+        val base = dex.species(s.speciesId) ?: return emptyList()
+        return (listOf(base) + fs).map { formChip(it) + mapOf("current" to (it.id == s.id)) }
+    }
+
+    /** Cosmetic forms for the About section: own-id ones link to a page, pattern ones only have artwork. */
+    private fun cosmeticList(s: Species): List<Map<String, Any?>> {
+        val own = dex.cosmeticsOf(s.speciesId).map { c ->
+            mapOf("id" to c.id, "n" to c.cosmeticName.ifEmpty { c.displayName }, "art" to c.artFlags, "current" to (c.id == s.id))
+        }
+        val pats = dex.patternsOf(s.speciesId).map { p -> mapOf("stem" to p.stem, "n" to p.name, "art" to p.artFlags, "default" to p.isDefault) }
+        return own + pats
+    }
+
+    /** Regional evolutions: species -> the regional form it evolves from (Meowth-Galar -> Perrserker...). */
+    private val regionalVia: Map<String, String> = mapOf(
+        "perrserker" to "meowth-galar", "obstagoon" to "linoone-galar", "cursola" to "corsola-galar",
+        "sirfetchd" to "farfetchd-galar", "mr-rime" to "mr-mime-galar", "runerigus" to "yamask-galar",
+        "overqwil" to "qwilfish-hisui", "sneasler" to "sneasel-hisui", "basculegion" to "basculin-white-striped",
+    )
+    private val formByName: Map<String, Species> by lazy { dex.forms.associateBy { it.name } }
+
+    /**
+     * The whole evolution family as a flat list; each node says which node it evolves from.
+     * Every node lists its alternate forms as "variants" (clickable), and a species reached
+     * through a regional form carries "via" (that form's id) so the chain shows the right branch.
+     */
+    private fun evolution(s0: Species): Map<String, Any?> {
+        val s = dex.species(s0.speciesId) ?: s0
         var root = s
         while (root.evolvesFromId != null) root = dex.species(root.evolvesFromId!!) ?: break
         val nodes = mutableListOf<Map<String, Any?>>()
         val queue = ArrayDeque(listOf(root))
         while (queue.isNotEmpty()) {
             val cur = queue.removeFirst()
-            nodes += mapOf("id" to cur.id, "n" to cur.displayName, "t" to cur.types.map { it.name.lowercase() }, "from" to cur.evolvesFromId)
+            val via = regionalVia[cur.name]?.let { formByName[it] }
+            val variants = dex.formsOf(cur.id).map { formChip(it) }
+            nodes += mapOf("id" to cur.id, "n" to cur.displayName, "t" to cur.types.map { it.name.lowercase() }, "from" to cur.evolvesFromId,
+                "variants" to variants, "via" to via?.id, "viaName" to via?.displayName, "art" to cur.artFlags)
             queue.addAll(children[cur.id].orEmpty())
         }
-        return mapOf("current" to s.id, "nodes" to nodes)
+        return mapOf("current" to s0.id, "nodes" to nodes)
     }
 
     private fun moveDetail(m: MoveData): Map<String, Any?> = mapOf(
@@ -273,7 +315,8 @@ class Api(private val dex: Pokedex, private val store: Store, teamSize: Int = 6)
 
     private fun encBases(q: String): Any {
         val query = q.trim().lowercase()
-        val list = dex.species.filter { query.isEmpty() && info.isBase(it.id) || query.isNotEmpty() && (it.displayName.lowercase().contains(query) || it.name.contains(query)) }.take(40)
+        val pool = dex.species + dex.forms.filter { Encounter.canAppearWild(it) }
+        val list = pool.filter { query.isEmpty() && info.isBase(it.id) || query.isNotEmpty() && (it.displayName.lowercase().contains(query) || it.name.contains(query)) }.take(40)
         return list.map { s ->
             val why = Encounter.nominationProblem(dex, info, s.id)
             speciesBrief(s) + mapOf("ok" to (why == null), "why" to why)

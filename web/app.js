@@ -41,7 +41,11 @@ const maxHp = L => 400 + 10 * (L - 1) + (L >= 10 ? 10 : 0);   // same rule as Ba
 /* ---------------- sprites ---------------- */
 const SPR = 'https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon';
 const S = {
-  still: id => [`${SPR}/other/official-artwork/${id}.png`, `${SPR}/${id}.png`],
+  still: id => [`${SPR}/other/official-artwork/${id}.png`, `${SPR}/other/home/${id}.png`, `${SPR}/${id}.png`],
+  /** Largest picture available: HOME render, then official artwork, then the pixel sprite. */
+  hd: id => [`${SPR}/other/home/${id}.png`, `${SPR}/other/official-artwork/${id}.png`, `${SPR}/${id}.png`],
+  /** Cosmetic pattern variants are named by stem ("666-fancy"). */
+  stemHd: st => [`${SPR}/other/home/${st}.png`, `${SPR}/other/official-artwork/${st}.png`, `${SPR}/${st}.png`],
   front: id => [`${SPR}/other/showdown/${id}.gif`, `${SPR}/versions/generation-v/black-white/animated/${id}.gif`, `${SPR}/${id}.png`],
   back: id => [`${SPR}/other/showdown/back/${id}.gif`, `${SPR}/versions/generation-v/black-white/animated/back/${id}.gif`, `${SPR}/back/${id}.png`],
 };
@@ -65,7 +69,7 @@ const mem = {
   get(k, d) { try { const v = sessionStorage.getItem(k); return v ? JSON.parse(v) : d; } catch (e) { return d; } },
   set(k, v) { try { sessionStorage.setItem(k, JSON.stringify(v)); } catch (e) { /* storage can be unavailable */ } },
 };
-const F = Object.assign({ gens: [], types: [], allTypes: false, rarity: [], q: '', sort: 'number', desc: false }, mem.get('filter', {}));
+const F = Object.assign({ gens: [], types: [], allTypes: false, rarity: [], q: '', sort: 'number', desc: false, forms: false, formKinds: [] }, mem.get('filter', {}));
 const saveF = () => mem.set('filter', F);
 const dexState = { items: [], rendered: 0, shown: 36 };
 const scrollMem = {};
@@ -99,6 +103,7 @@ function closeSheet(instant) {
 }
 /** The Android back button calls this; returns true when it handled the press. */
 window.__back = () => {
+  if ($('#lightbox')) { closeLightbox(); return true; }
   if (sheetEl) { closeSheet(); return true; }
   if (location.hash && location.hash !== '#/' && location.hash !== '#') { history.back(); return true; }
   return false;
@@ -155,20 +160,25 @@ async function home() {
 }
 
 /* ---------------- pokedex list ---------------- */
-const filterCount = () => F.gens.length + F.types.length + F.rarity.length + (F.sort !== 'number' || F.desc ? 1 : 0);
+const filterCount = () => F.gens.length + F.types.length + F.rarity.length + (F.forms ? 1 : 0) + F.formKinds.length + (F.sort !== 'number' || F.desc ? 1 : 0);
+
+const KIND_NAMES = { mega: 'Mega', primal: 'Primal', gmax: 'Gigantamax', regional: 'Regional', other: 'Other forms' };
+const REGIONS = { alola: 'Alolan', galar: 'Galarian', hisui: 'Hisuian', paldea: 'Paldean' };
+const kindLabel = (k, r) => (k === 'regional' ? REGIONS[r] || 'Regional' : k === 'cosmetic' ? 'Cosmetic' : KIND_NAMES[k] || k);
 
 function cardHTML(it) {
   return `<button class="card" data-id="${it.id}" style="${tstyle(it.t[0])}">
     ${img(S.still(it.id), '', it.n)}
     <span class="nm">${esc(it.n)}</span>
-    <span class="num">${pad(it.id)}</span>
+    <span class="num">${pad(it.dex || it.id)}</span>
+    ${it.kind ? `<span class="fkind">${esc(kindLabel(it.kind, it.region))}</span>` : ''}
     <span class="chips">${it.t.map(tchip).join('')}</span>
     ${it.lg ? '<span class="lg">Legendary</span>' : it.my ? '<span class="lg">Mythical</span>' : ''}
   </button>`;
 }
 
 async function runSearch() {
-  const r = await rpc('search', { gens: F.gens, types: F.types, allTypes: F.allTypes, rarity: F.rarity, q: F.q, sort: F.sort, desc: F.desc });
+  const r = await rpc('search', { gens: F.gens, types: F.types, allTypes: F.allTypes, rarity: F.rarity, forms: F.forms, formKinds: F.formKinds, q: F.q, sort: F.sort, desc: F.desc });
   dexState.items = r.items;
   return r;
 }
@@ -195,6 +205,8 @@ function activeChips() {
   F.gens.forEach(g => out.push(['gens', g, `Gen ${g}`]));
   F.types.forEach(t => out.push(['types', t, t]));
   F.rarity.forEach(r => out.push(['rarity', r, r]));
+  if (F.forms && !F.formKinds.length) out.push(['forms', '1', 'With forms']);
+  F.formKinds.forEach(k => out.push(['formKinds', k, KIND_NAMES[k] || k]));
   return out.map(([k, v, label]) => `<button class="chip pick on" data-rm="${k}" data-v="${v}">${esc(label)} ✕</button>`).join('');
 }
 
@@ -219,7 +231,7 @@ async function dex() {
   $('#active').onclick = async e => {
     const b = e.target.closest('[data-rm]'); if (!b) return;
     const k = b.dataset.rm, v = k === 'gens' ? +b.dataset.v : b.dataset.v;
-    F[k] = F[k].filter(x => x !== v); saveF(); await dex();
+    if (k === 'forms') F.forms = false; else F[k] = F[k].filter(x => x !== v); saveF(); await dex();
   };
   await runSearch();
   renderGrid(true);
@@ -237,6 +249,10 @@ function openFilters() {
     <div class="chips-wrap"><button class="chip pick ${!T.allTypes ? 'on' : ''}" data-m="any">Match any type</button><button class="chip pick ${T.allTypes ? 'on' : ''}" data-m="all">Match all types</button></div>
     <div class="lbl">Rarity</div>
     <div class="chips-wrap">${['legendary', 'mythical'].map(r => `<button class="chip pick ${T.rarity.includes(r) ? 'on' : ''}" data-r="${r}">${r[0].toUpperCase() + r.slice(1)}</button>`).join('')}</div>
+    <div class="lbl">Forms</div>
+    <div class="chips-wrap"><button class="chip pick ${T.forms ? 'on' : ''}" data-f="1">Show alternate forms</button></div>
+    <div class="chips-wrap">${Object.entries(KIND_NAMES).map(([k, l]) => `<button class="chip pick ${T.formKinds.includes(k) ? 'on' : ''}" data-fk="${k}">${l}</button>`).join('')}</div>
+    <p class="note" style="margin:2px 0 0">Picking a kind lists only those forms.</p>
     <div class="lbl">Sort by</div>
     <select id="sort">${[['number', 'Pokédex number'], ['name', 'Name'], ['type', 'Type'], ['stats', 'Total base stats']].map(([v, l]) => `<option value="${v}" ${T.sort === v ? 'selected' : ''}>${l}</option>`).join('')}</select>
     <div class="chips-wrap" style="margin-top:10px"><button class="chip pick ${T.desc ? 'on' : ''}" data-d="1">Descending</button></div>
@@ -248,9 +264,11 @@ function openFilters() {
       $$('[data-t]', sheet).forEach(b => b.onclick = () => { T.types = toggle(T.types, b.dataset.t); redraw(); });
       $$('[data-r]', sheet).forEach(b => b.onclick = () => { T.rarity = toggle(T.rarity, b.dataset.r); redraw(); });
       $$('[data-m]', sheet).forEach(b => b.onclick = () => { T.allTypes = b.dataset.m === 'all'; redraw(); });
+      $('[data-f]', sheet).onclick = () => { T.forms = !T.forms; redraw(); };
+      $$('[data-fk]', sheet).forEach(b => b.onclick = () => { T.formKinds = toggle(T.formKinds, b.dataset.fk); redraw(); });
       $('[data-d]', sheet).onclick = () => { T.desc = !T.desc; redraw(); };
       $('#sort', sheet).onchange = e => { T.sort = e.target.value; };
-      $('#reset', sheet).onclick = () => { Object.assign(T, { gens: [], types: [], allTypes: false, rarity: [], sort: 'number', desc: false }); redraw(); };
+      $('#reset', sheet).onclick = () => { Object.assign(T, { gens: [], types: [], allTypes: false, rarity: [], forms: false, formKinds: [], sort: 'number', desc: false }); redraw(); };
       $('#cancel', sheet).onclick = () => closeSheet();
       $('#apply', sheet).onclick = async () => { Object.assign(F, T, { q: F.q }); saveF(); dexState.shown = 36; closeSheet(); await dex(); };
     };
@@ -271,9 +289,9 @@ async function detail(id) {
     <div class="d-hero" style="${tstyle(t0)}">
       <div class="deco"></div>
       <div class="topbar"><button class="icon-btn" id="back" aria-label="Back">←</button></div>
-      <div class="d-title"><h1>${esc(s.n)}</h1><span class="no">#${pad(s.id)}</span></div>
-      <div class="d-chips">${s.t.map(tchip).join('')}${s.lg || s.my ? `<span class="chip type" style="--tc:var(--tx)">${kind}</span>` : ''}</div>
-      <div class="nav-arrows">${id > 1 ? '<button id="prev" aria-label="Previous">‹</button>' : '<span></span>'}${id < 1025 ? '<button id="next" aria-label="Next">›</button>' : '<span></span>'}</div>
+      <div class="d-title"><h1>${esc(s.n)}</h1><span class="no">#${pad(s.dex)}</span></div>
+      <div class="d-chips">${s.kind ? `<span class="chip type" style="--tc:var(--tx)">${esc(kindLabel(s.kind, s.region))}${s.battleOnly ? ' · battle only' : ''}</span>` : ''}${s.t.map(tchip).join('')}${s.lg || s.my ? `<span class="chip type" style="--tc:var(--tx)">${kind}</span>` : ''}</div>
+      <div class="nav-arrows">${s.dex > 1 ? '<button id="prev" aria-label="Previous">‹</button>' : '<span></span>'}${s.dex < 1025 ? '<button id="next" aria-label="Next">›</button>' : '<span></span>'}</div>
       <div class="view-toggle" id="views"><button class="on" data-v="art">Art</button><button data-v="front">Front</button><button data-v="back">Back</button></div>
       <div id="dimg">${img(S.still(id), 'd-img', s.n).replace('loading="lazy"', '')}</div>
     </div>
@@ -284,8 +302,8 @@ async function detail(id) {
     <div class="capture-bar"><button id="capture"><span class="pball"></span>Capture ${esc(s.n)}</button></div>`;
 
   $('#back').onclick = () => (history.length > 1 ? history.back() : (location.hash = '#/pokedex'));
-  $('#prev')?.addEventListener('click', () => location.replace('#/pokemon/' + (id - 1)));
-  $('#next')?.addEventListener('click', () => location.replace('#/pokemon/' + (id + 1)));
+  $('#prev')?.addEventListener('click', () => location.replace('#/pokemon/' + (s.dex - 1)));
+  $('#next')?.addEventListener('click', () => location.replace('#/pokemon/' + (s.dex + 1)));
   $('#views').onclick = e => {
     const b = e.target.closest('button'); if (!b) return;
     $$('#views button').forEach(x => x.classList.toggle('on', x === b));
@@ -293,14 +311,19 @@ async function detail(id) {
     $('#dimg').innerHTML = img(urls, 'd-img' + (b.dataset.v === 'art' ? '' : ' pix'), s.n).replace('loading="lazy"', '');
   };
   $('#capture').onclick = () => openCapture(s);
+  $('#dimg').onclick = () => openLightbox(S.hd(id), s.n);
 
   let tab = 'about', movesTab = 'levelUp';
   const draw = () => {
     $$('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === tab));
     const body = $('#tabbody');
-    if (tab === 'about') body.innerHTML = aboutTab(s, kind);
+    if (tab === 'about') {
+      body.innerHTML = aboutTab(s, kind);
+      $$('[data-id]', body).forEach(c => c.onclick = e => { e.stopPropagation(); if (+c.dataset.id !== id) location.hash = '#/pokemon/' + c.dataset.id; });
+      $$('[data-stem]', body).forEach(c => c.onclick = () => openLightbox(S.stemHd(c.dataset.stem), c.dataset.name));
+    }
     else if (tab === 'stats') body.innerHTML = statsTab(s);
-    else if (tab === 'evo') { body.innerHTML = evoTab(s); $$('.evo-card', body).forEach(c => c.onclick = () => { if (+c.dataset.id !== id) location.hash = '#/pokemon/' + c.dataset.id; }); }
+    else if (tab === 'evo') { body.innerHTML = evoTab(s); $$('[data-id]', body).forEach(c => c.onclick = e => { e.stopPropagation(); if (+c.dataset.id !== id) location.hash = '#/pokemon/' + c.dataset.id; }); }
     else {
       body.innerHTML = movesTab_(s, movesTab);
       $$('.seg button', body).forEach(b => b.onclick = () => { movesTab = b.dataset.m; draw(); });
@@ -320,7 +343,35 @@ const aboutTab = (s, kind) => `
     <dt>Abilities</dt><dd>${s.abilities.map(esc).join('<br>') || '—'}</dd>
     <dt>Generation</dt><dd>Gen ${s.g}</dd>
     <dt>Category</dt><dd>${kind}</dd>
-  </dl>`;
+  </dl>${formsBlock(s)}${cosmeticBlock(s)}`;
+
+const formChipHTML = (f, cur) => `<button class="formchip ${cur ? 'cur' : ''}" data-id="${f.id}" style="${tstyle(f.t[0])}">${img(S.still(f.id), '', f.n)}<b>${esc(f.n)}</b><small>${f.kind ? esc(kindLabel(f.kind, f.region)) : 'Base form'}</small></button>`;
+
+function formsBlock(s) {
+  if (!s.forms || s.forms.length < 2) return '';
+  return `<h3>Forms</h3><div class="formrow">${s.forms.map(f => formChipHTML(f, f.current)).join('')}</div>
+    <p class="note">Tap a form to open its page.</p>`;
+}
+
+function cosmeticBlock(s) {
+  if (!s.cosmetic || !s.cosmetic.length) return '';
+  const item = c => c.id
+    ? `<button class="cosmo ${c.current ? 'cur' : ''}" data-id="${c.id}">${img(S.still(c.id), '', c.n)}<small>${esc(c.n)}</small></button>`
+    : `<button class="cosmo" data-stem="${esc(c.stem)}" data-name="${esc(s.n + ' – ' + c.n)}">${img(S.stemHd(c.stem), '', c.n)}<small>${esc(c.n)}</small></button>`;
+  return `<h3>Cosmetic forms</h3><div class="cosmogrid">${s.cosmetic.map(item).join('')}</div>
+    <p class="note">These only change how it looks; stats and moves stay the same. Tap one to see it larger.</p>`;
+}
+
+/* ---------------- full-screen picture ---------------- */
+function openLightbox(urls, name) {
+  closeLightbox();
+  const lb = document.createElement('div');
+  lb.id = 'lightbox';
+  lb.innerHTML = `<button class="lb-x" aria-label="Close">✕</button>${img(urls, 'lb-img', name).replace('loading="lazy"', '')}<div class="lb-cap">${esc(name)}</div>`;
+  lb.onclick = closeLightbox;
+  document.body.appendChild(lb);
+}
+function closeLightbox() { $('#lightbox')?.remove(); }
 
 function statsTab(s) {
   const groups = { 'Weak to': [], 'Resists': [], 'Immune to': [] };
@@ -343,7 +394,8 @@ function evoTab(s) {
   nodes.forEach(n => { depth[n.id] = n.from == null ? 0 : depth[n.from] + 1; });
   const cols = [];
   nodes.forEach(n => { (cols[depth[n.id]] = cols[depth[n.id]] || []).push(n); });
-  const card = n => `<div class="evo-card ${n.id === s.evolution.current ? 'cur' : ''}" data-id="${n.id}" style="${tstyle(n.t[0])}">${img(S.still(n.id), '', n.n)}<b>${esc(n.n)}</b><small>#${pad(n.id)}</small></div>`;
+  const card = n => `<div class="evo-card ${n.id === s.evolution.current || (n.id === s.dex && s.kind === '') ? 'cur' : ''}" data-id="${n.id}" style="${tstyle(n.t[0])}">${img(S.still(n.id), '', n.n)}<b>${esc(n.n)}</b><small>#${pad(n.id)}</small>${n.via ? `<button class="via" data-id="${n.via}">from ${esc(n.viaName)}</button>` : ''}</div>`
+    + (n.variants && n.variants.length ? `<div class="evo-var">${n.variants.map(v => `<button class="vchip ${v.id === s.evolution.current ? 'cur' : ''}" data-id="${v.id}" style="${tstyle(v.t[0])}">${img(S.still(v.id), '', v.n)}<small>${esc(v.n)}</small></button>`).join('')}</div>` : '');
   return `<div class="evo">${cols.map((c, i) => `${i ? '<span class="evo-arrow">→</span>' : ''}<div class="evo-col">${c.map(card).join('')}</div>`).join('')}</div>
     <p class="note" style="text-align:center">Tap a Pokémon to open it.</p>`;
 }
