@@ -118,7 +118,9 @@ async function route() {
   curHash = h;
   try {
     let m;
-    if (h.startsWith('#/random')) await randomPicker();
+    if (h.startsWith('#/shop')) await shopScreen();
+    else if (h.startsWith('#/quest')) await questScreen();
+    else if (h.startsWith('#/random')) await randomPicker();
     else if (h.startsWith('#/battle')) await battle();
     else if ((m = h.match(/^#\/mine\/([\w-]+)/))) await minePokemon(m[1]);
     else if (h.startsWith('#/mine')) await mineList();
@@ -138,6 +140,7 @@ window.addEventListener('hashchange', route);
 /* ---------------- home ---------------- */
 async function home() {
   const meta = await rpc('meta');
+  const wal = await rpc('wallet');
   app.innerHTML = `
     <div class="hero">
       <h1>What Pokémon are you looking for?</h1>
@@ -147,6 +150,8 @@ async function home() {
       <button class="tile" style="background:#b4dccd" data-go="#/pokedex"><i class="ball"></i>Pokédex<span class="sub">${meta.species} Pokémon</span></button>
       <button class="tile" style="background:#f1c9bf" data-go="#/mine"><i class="ball"></i>My Pokémon<span class="sub">Team &amp; Base</span></button>
       <button class="tile wide" style="background:#b9d0ea" data-go="#/battle"><i class="ball"></i>Battle Calculator<span class="sub">Two players, one hotspot</span></button>
+      <button class="tile wide" style="background:#f3e3b5" data-go="#/shop"><i class="ball"></i>Poke'Mart<span class="sub">${yen(wal.money)} · ${wal.bag.length} item type${wal.bag.length === 1 ? '' : 's'} in bag</span></button>
+      <button class="tile wide" style="background:#f0c9d6" data-go="#/quest"><i class="ball"></i>Quest<span class="sub">Trainer fights &amp; rewards</span></button>
       <button class="tile wide" style="background:#e3d3ef" data-go="#/random"><i class="ball"></i>Random Pokémon<span class="sub">Nominate, roll, capture</span></button>
     </div>
     <div class="stats-card">
@@ -395,8 +400,8 @@ function evoTab(s) {
   const cols = [];
   nodes.forEach(n => { (cols[depth[n.id]] = cols[depth[n.id]] || []).push(n); });
   const card = n => `<div class="evo-card ${n.id === s.evolution.current || (n.id === s.dex && s.kind === '') ? 'cur' : ''}" data-id="${n.id}" style="${tstyle(n.t[0])}">${img(S.still(n.id), '', n.n)}<b>${esc(n.n)}</b><small>#${pad(n.id)}</small>${n.via ? `<button class="via" data-id="${n.via}">from ${esc(n.viaName)}</button>` : ''}</div>`
-    + (n.variants && n.variants.length ? `<div class="evo-var">${n.variants.map(v => `<button class="vchip ${v.id === s.evolution.current ? 'cur' : ''}" data-id="${v.id}" style="${tstyle(v.t[0])}">${img(S.still(v.id), '', v.n)}<small>${esc(v.n)}</small></button>`).join('')}</div>` : '');
-  return `<div class="evo">${cols.map((c, i) => `${i ? `<span class="evo-arrow">→${c.some(n => n.lvl) ? `<small>Lv ${c.find(n => n.lvl).lvl}</small>` : ''}</span>` : ''}<div class="evo-col">${c.map(card).join('')}</div>`).join('')}</div>
+    + (n.variants && n.variants.length ? `<div class="evo-var">${n.variants.map(v => `<button class="vchip ${v.id === s.evolution.current ? 'cur' : ''}" data-id="${v.id}" style="${tstyle(v.t[0])}">${img(S.still(v.id), '', v.n)}<small>${esc(v.n)}${v.how ? `<br>${esc(v.how)}` : ''}</small></button>`).join('')}</div>` : '');
+  return `<div class="evo">${cols.map((c, i) => `${i ? `<span class="evo-arrow">→${(() => { const h = c.find(n => n.how)?.how; return h ? `<small>${esc(h)}</small>` : c.some(n => n.lvl) ? `<small>Lv ${c.find(n => n.lvl).lvl}</small>` : ''; })()}</span>` : ''}<div class="evo-col">${c.map(card).join('')}</div>`).join('')}</div>
     <p class="note" style="text-align:center">Tap a Pokémon to open it.</p>`;
 }
 
@@ -637,9 +642,9 @@ async function minePokemon(uid) {
     openSheet(`
       <h2>${esc(m.n)}</h2>
       <p>${tsolid(m.t)} <span class="cat">${m.c}</span> &nbsp; Power ${m.pw ?? '—'} · Acc ${m.ac ?? '—'}</p>
-      <p class="muted">${m.lvOk ? `Unlocked at level ${m.lvReq} — ${esc(p.n)} is level ${p.lv}.` : `Unlocks at level ${m.lvReq}. ${esc(p.n)} is level ${p.lv}.`}${m.method === 'machine' ? ' TM moves unlock at level 40 for every Pokémon.' : ''}${cond ? ` Learned by ${MET[m.method]}, so it also needs the condition from the table.` : ''}</p>
+      <p class="muted">${m.lvOk ? `Unlocked at level ${m.lvReq} — ${esc(p.n)} is level ${p.lv}.` : `Unlocks at level ${m.lvReq}. ${esc(p.n)} is level ${p.lv}.`}${m.method === 'machine' ? ' TM moves unlock at level 40 for every Pokémon.' : ''}${m.tm ? (m.hasTm ? ` You have the ${esc(m.tm)}.` : ` Needs the ${esc(m.tm)} in your bag — buy it in Poke'Mart.`) : ''}${cond ? ` Learned by ${MET[m.method]}, so it also needs the condition from the table.` : ''}</p>
       ${cond ? '<label class="check"><input type="checkbox" id="cond"> The condition was met at the table</label>' : ''}
-      <div class="btn-row"><button class="btn" id="info">Move info</button><button class="btn primary" id="learn" ${!m.lvOk ? 'disabled' : ''}>Learn</button></div>`,
+      <div class="btn-row"><button class="btn" id="info">Move info</button><button class="btn primary" id="learn" ${!m.lvOk || (m.tm && !m.hasTm) ? 'disabled' : ''}>Learn</button></div>`,
     sh => {
       $('#info', sh).onclick = () => openMove(id);
       $('#learn', sh).onclick = async () => {
@@ -714,18 +719,26 @@ async function minePokemon(uid) {
     });
   }
 
+  const evoNeeds = e => {
+    const parts = [];
+    if (e.lvl) parts.push(p.lv >= e.lvl ? `Lv ${e.lvl} ✓` : `Lv ${e.lvl} (now ${p.lv})`);
+    if (e.item) parts.push(e.hasItem ? `${esc(e.item)} ✓ (used up)` : `${esc(e.item)} — buy in Poke'Mart`);
+    if (e.cond) parts.push(esc(e.cond));
+    return parts.join(' · ') || 'Ready';
+  };
+
   function openEvolve() {
     openSheet(`
       <h2>Evolve ${esc(p.n)}</h2>
       <p class="muted">Level, EXP, moves and nickname stay as they are.</p>
-      ${p.evolutions.map(e => `<button class="evo-opt ${e.ok ? '' : 'off'}" data-to="${e.id}" style="${tstyle(e.t[0])}">${img(S.still(e.id), '', e.n)}<span><b>${esc(e.n)}</b><small>${e.lvl ? (e.ok ? `Evolves at Lv ${e.lvl}` : `Needs Lv ${e.lvl} (now Lv ${p.lv})`) : 'Needs an item, trade or other condition — confirm below'}</small></span></button>`).join('')}
-      ${p.evolutions.some(e => !e.lvl) ? '<label class="check"><input type="checkbox" id="econd"> The evolution condition was met at the table</label>' : ''}
+      ${p.evolutions.map(e => `<button class="evo-opt ${e.ok ? '' : 'off'}" data-to="${e.id}" style="${tstyle(e.t[0])}">${img(S.still(e.id), '', e.n)}<span><b>${esc(e.n)}</b><small>${evoNeeds(e)}</small></span></button>`).join('')}
+      ${p.evolutions.some(e => e.cond) ? '<label class="check"><input type="checkbox" id="econd"> The extra condition (shown under the Pokémon) was met at the table</label>' : ''}
       <div class="btn-row"><button class="btn" id="cancel">Cancel</button></div>`,
     sh => {
       $('#cancel', sh).onclick = () => closeSheet();
       $$('[data-to]', sh).forEach(b => b.onclick = async () => {
         const e = p.evolutions.find(x => x.id === +b.dataset.to);
-        if (!e.ok) { toast(`Needs level ${e.lvl}`); return; }
+        if (!e.ok) { toast(e.lvl && p.lv < e.lvl ? `Needs level ${e.lvl}` : `Needs a ${e.item}`); return; }
         try {
           p = await rpc('evolve', { uid, to: e.id, conditionMet: $('#econd', sh)?.checked === true });
           closeSheet(); toast(`${p.species} evolved!`);
@@ -749,7 +762,8 @@ async function minePokemon(uid) {
       <div id="pbody"></div>
       <div class="manage">
         <button class="btn" id="teamBtn"></button>
-        ${p.evolutions.length ? '<button class="btn primary" id="evolve">Evolve</button>' : ''}
+        ${p.evolutions.length && !p.form ? '<button class="btn primary" id="evolve">Evolve</button>' : ''}
+        ${p.forms && (p.forms.current || p.forms.options.length) ? `<button class="btn ${p.form ? 'primary' : ''}" id="formsBtn">${p.form ? 'Form: ' + esc(p.forms.current) : 'Mega / Forms'}</button>` : ''}
         <button class="btn danger" id="release">Release</button>
       </div>
     </div>`;
@@ -762,6 +776,7 @@ async function minePokemon(uid) {
   $('#rename').onclick = openRename;
   $('#release').onclick = openRelease;
   $('#evolve')?.addEventListener('click', openEvolve);
+  $('#formsBtn')?.addEventListener('click', () => formsSheet(p, uid, async () => { app.innerHTML = ''; await minePokemon(uid); }));
   $('#views').onclick = e => {
     const b = e.target.closest('button'); if (!b) return;
     $$('#views button').forEach(x => x.classList.toggle('on', x === b));
@@ -892,6 +907,7 @@ function drawArena(st, v) {
   let actions = '';
   if (v.over) {
     actions = `<div class="result ${v.result}"><b>${v.result === 'win' ? 'You win!' : v.result === 'loss' ? 'You lost' : 'Draw'}</b>
+      ${bs.finished && bs.finished.money ? `<p class="moneyline ${bs.finished.money < 0 ? 'neg' : ''}">${bs.finished.money > 0 ? 'You received' : 'You paid'} ${yen(Math.abs(bs.finished.money))} · balance ${yen(bs.finished.balance)}</p>` : ''}
       ${bs.finished ? `<div class="xp">${bs.finished.results.map(r => `<div class="xprow"><span>${esc(r.n)}</span><span>${r.exp ? '+' + r.exp + ' EXP' : '—'}${r.levelsGained ? ` · <b>Lv ${r.lv}!</b>` : ''}${r.newMoves.length ? ' · learned ' + r.newMoves.map(m => esc(m.n)).join(', ') : ''}</span><span class="muted">${r.hp}/${r.maxHp} HP</span></div>`).join('') || '<p class="muted">Results were already saved.</p>'}</div>` : '<p class="muted">Saving results…</p>'}
       ${bs.enc && v.result === 'win' ? `<button class="btn primary" id="capwild" style="width:100%;margin-top:12px" ${bs.cap ? 'disabled' : ''}>${bs.cap ? 'Captured ' + esc(bs.cap) + '!' : 'Capture ' + esc(foe.n)}</button>` : ''}
       ${bs.enc && v.result === 'win' && !bs.cap ? '<button class="btn" id="leavewild" style="width:100%;margin-top:12px">Leave without capturing</button>' : ''}

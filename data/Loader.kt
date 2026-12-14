@@ -26,12 +26,16 @@ object PokedexLoader {
         val same = root["same"].obj().mapKeys { it.key.toInt() }.mapValues { it.value.int() }
         val evo = root["evo"]?.obj().orEmpty().mapKeys { it.key.toInt() }.mapValues { it.value.int() }
         // species' own table (20 level-up moves) + all its TM moves (from TM_LEVEL) + egg/tutor moves (need a condition)
-        fun learnset(s: Species, table: List<LearnEntry>): List<LearnEntry> {
+        // Dragon Ascent (Rayquaza's Mega move) can only ever be learned from its TM
+        val dragonAscent = dex.moves.values.firstOrNull { it.name == "dragon-ascent" }?.id
+        fun learnset(s: Species, rawTable: List<LearnEntry>): List<LearnEntry> {
+            val table = rawTable.filter { it.moveId != dragonAscent }
             val inTable = table.map { it.moveId }.toSet()
-            val extra = s.learnset.filter { it.moveId !in inTable && it.method != LearnMethod.LEVEL_UP && it.method != LearnMethod.OTHER }
+            val extra = s.learnset.filter { it.moveId !in inTable && (it.method != LearnMethod.LEVEL_UP || it.moveId == dragonAscent) && it.method != LearnMethod.OTHER }
                 .groupBy { it.moveId }.map { (_, es) ->
                     val e = es.firstOrNull { it.method == LearnMethod.MACHINE } ?: es.first()
-                    LearnEntry(e.moveId, e.method, if (e.method == LearnMethod.MACHINE) TM_LEVEL else 1)
+                    val machine = e.method == LearnMethod.MACHINE || e.moveId == dragonAscent
+                    LearnEntry(e.moveId, if (machine) LearnMethod.MACHINE else e.method, if (machine) TM_LEVEL else 1)
                 }
             return table + extra
         }
@@ -45,6 +49,8 @@ object PokedexLoader {
         }
         return Pokedex(dex.species.map(::fix), dex.moves, dex.forms.map(::fix), dex.cosmetics.map(::fix), dex.patterns)
     }
+
+    fun loadShop(itemsJson: String?, evoJson: String?): Shop = if (itemsJson == null) Shop.EMPTY else Shop.parse(itemsJson, evoJson)
 
     private fun loadRaw(speciesJson: String, movesJson: String, formsJson: String?): Pokedex {
         val moves = Json.parse(movesJson).list().map { parseMove(it.obj()) }.associateBy { it.id }

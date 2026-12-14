@@ -226,5 +226,6 @@ fun main() {
     encounterApiTests("/home/claude/PokeDice/assets")
     formsTests("/home/claude/PokeDice/assets")
     moveLevelTests("/home/claude/PokeDice/assets")
+    economyTests("/home/claude/PokeDice/assets")
     println(if (fails == 0) "\nALL PASSED" else "\n$fails FAILED")
 }

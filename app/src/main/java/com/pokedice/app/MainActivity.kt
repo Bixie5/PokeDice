@@ -13,6 +13,7 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import pokedice.data.Api
 import pokedice.data.PokedexLoader
+import pokedice.data.Shop
 import java.io.File
 
 /**
@@ -37,7 +38,9 @@ class MainActivity : Activity() {
 
         val read = { name: String -> assets.open(name).bufferedReader(Charsets.UTF_8).use { it.readText() } }
         val rosterFile = File(filesDir, "roster.json")
+        val shop = runCatching { PokedexLoader.loadShop(read("items.json"), read("evoreq.json")) }.getOrDefault(Shop.EMPTY)
         api = Api(PokedexLoader.load(read("species.json"), read("moves.json"), read("forms.json"), read("movelevels.json")), object : Api.Store {
+            override fun backup(text: String) { File(filesDir, "roster.json.bak").writeText(text) }
             override fun load(): String? = if (rosterFile.exists()) rosterFile.readText() else null
             override fun save(text: String) {
                 // write to a temp file first so a crash mid-save can't corrupt the roster
@@ -45,7 +48,7 @@ class MainActivity : Activity() {
                 tmp.writeText(text)
                 if (!tmp.renameTo(rosterFile)) { rosterFile.writeText(text); tmp.delete() }
             }
-        })
+        }, 6, shop)
 
         setupEdgeToEdge()
 

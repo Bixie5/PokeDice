@@ -215,7 +215,7 @@ class BattleSession(private val dex: Pokedex, private val dice: Dice = RandomDic
                     "mult" to if (foeTypes != null && mm.category != Category.STATUS) TypeChart.against(mm.type, foeTypes) else null) })
         }
         fun pub(f: Fighter) = mapOf(
-            "uid" to f.uid, "id" to f.mon.speciesId, "n" to f.c.name, "lv" to f.c.level, "hp" to f.c.hp, "maxHp" to f.c.maxHp,
+            "uid" to f.uid, "id" to f.mon.looks, "n" to f.c.name, "lv" to f.c.level, "hp" to f.c.hp, "maxHp" to f.c.maxHp,
             "t" to f.c.types.map { it.name.lowercase() }, "status" to f.c.status?.label, "confused" to (f.c.confusedTurns > 0),
             "atk" to f.c.stage(Stat.ATK), "def" to f.c.stage(Stat.DEF), "spd" to f.c.stage(Stat.SPD), "fainted" to f.c.fainted,
         )
@@ -235,7 +235,16 @@ class BattleSession(private val dex: Pokedex, private val dice: Dice = RandomDic
             },
             "over" to (phase == Phase.OVER),
             "result" to if (phase == Phase.OVER) (if (winner == null) "draw" else if (winner == i) "win" else "loss") else null,
+            "money" to if (phase == Phase.OVER) money(i) else null,
         )
+    }
+
+    /** Signed Poke Dollars for player [i] at the end: the loser pays the loss penalty and the winner gets exactly that. */
+    fun money(i: Int): Long {
+        val w = winner ?: return 0L
+        val loser = side(1 - w)
+        val pay = Economy.penalty(loser.team.maxOf { it.c.level }, loser.team.size)
+        return if (w == i) pay else -pay
     }
 
     /** What to write back to player [i]'s roster when the battle ends: final HP and EXP earned. */

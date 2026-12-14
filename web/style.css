@@ -347,3 +347,23 @@ input[type=range] { width: 100%; accent-color: var(--accent); }
 .evo-opt img { width: 56px; height: 56px; object-fit: contain; }
 .evo-opt b { display: block; } .evo-opt small { display: block; opacity: .75; font-weight: 600; font-size: 12px; }
 .evo-arrow small { display: block; font-size: 10px; font-weight: 800; opacity: .7; }
+
+/* ---- shop & wallet ---- */
+.wallet { margin: 6px 18px 12px; padding: 16px 18px; border-radius: 18px; background: var(--surface); box-shadow: var(--shadow); display: flex; flex-direction: column; gap: 2px; }
+.wallet span { font-size: 12px; color: var(--ink2); text-transform: uppercase; letter-spacing: .6px; }
+.wallet b { font-size: 30px; color: var(--navy); }
+.wallet.neg b, .moneyline.neg { color: #c0392b; }
+.wallet small { color: var(--ink2); }
+.shoptabs { margin: 0 18px 10px; }
+.shopbar { display: flex; gap: 8px; margin: 8px 18px; }
+.shopbar select, .shopbar input { flex: 1; min-width: 0; padding: 10px 12px; border-radius: 12px; border: 1px solid rgba(0,0,0,.12); background: var(--surface); color: inherit; font-size: 15px; }
+.items { display: flex; flex-direction: column; gap: 8px; margin: 8px 18px 18px; }
+.item { display: flex; align-items: center; justify-content: space-between; gap: 10px; text-align: left; padding: 12px 14px; border-radius: 14px; background: var(--surface); box-shadow: var(--shadow); color: inherit; }
+.item.off { opacity: .55; }
+.item .in { display: flex; flex-direction: column; min-width: 0; }
+.item small { color: var(--ink2); font-size: 12px; }
+.item .ip { font-weight: 700; white-space: nowrap; }
+.lockline { margin: 8px 18px; }
+.settings { margin: 8px 18px 28px; display: flex; flex-direction: column; gap: 12px; }
+.total { text-align: center; font-weight: 600; }
+.moneyline { text-align: center; font-weight: 700; margin: 8px 0; }

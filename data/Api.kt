@@ -9,15 +9,21 @@ import pokedice.core.*
  *
  * Every reply is {"ok":true,"data":...} or {"ok":false,"error":"..."}.
  */
-class Api(private val dex: Pokedex, private val store: Store, teamSize: Int = 6) {
+class Api(private val dex: Pokedex, private val store: Store, teamSize: Int = 6, private val shop: Shop = Shop.EMPTY) {
 
     /** Where the roster is saved (a file on the phone). */
     interface Store {
         fun load(): String?
         fun save(text: String)
+        /** Called with the old text when a saved file can't be read, so the next save can't silently wipe it. */
+        fun backup(text: String) {}
     }
 
-    val roster: Roster = store.load()?.let { runCatching { Roster.fromJson(it, teamSize) }.getOrNull() } ?: Roster(teamSize)
+    private val loaded: String? = store.load()
+    val roster: Roster = loaded?.let { text ->
+        runCatching { Roster.fromJson(text, teamSize) }.onFailure { runCatching { store.backup(text) } }.getOrNull()
+    } ?: Roster(teamSize)
+    val wallet: Wallet = loaded?.let { text -> runCatching { Wallet.fromJson(Json.parse(text).obj()["wallet"]?.obj()) }.getOrNull() } ?: Wallet()
 
     val link = BattleLink(dex)
     private var outcomeApplied = false
@@ -72,6 +78,16 @@ class Api(private val dex: Pokedex, private val store: Store, teamSize: Int = 6)
         "encCapture" -> encCapture()
         "encEnd" -> { enc = null; save(); true }
         "bFinish" -> finishBattle()
+        "wallet" -> walletView()
+        "shop" -> shopView(a)
+        "buy" -> buy(a)
+        "sell" -> sell(a)
+        "useItem" -> useItem(a)
+        "npcResult" -> npcResult(a)
+        "moneyAdjust" -> { wallet.money += (a["amount"] as Number).toLong(); save(); walletView() }
+        "setting" -> { a["tmNeedsItem"]?.let { wallet.tmNeedsItem = it == true }; save(); walletView() }
+        "forms" -> formsFor(mine(a))
+        "formChange" -> formChange(a)
         else -> error("Unknown method '$method'")
     }
 
@@ -83,6 +99,7 @@ class Api(private val dex: Pokedex, private val store: Store, teamSize: Int = 6)
     private fun save() {
         val m = LinkedHashMap(Json.parse(roster.toJson()).obj())
         enc?.let { m["encounter"] = it.toJson() }
+        m["wallet"] = wallet.toJson()
         store.save(Json.write(m))
     }
 
@@ -171,8 +188,73 @@ class Api(private val dex: Pokedex, private val store: Store, teamSize: Int = 6)
         "perrserker" to "meowth-galar", "obstagoon" to "linoone-galar", "cursola" to "corsola-galar",
         "sirfetchd" to "farfetchd-galar", "mr-rime" to "mr-mime-galar", "runerigus" to "yamask-galar",
         "overqwil" to "qwilfish-hisui", "sneasler" to "sneasel-hisui", "basculegion" to "basculin-white-striped",
+        "clodsire" to "wooper-paldea",
     )
     private val formByName: Map<String, Species> by lazy { dex.forms.associateBy { it.name } }
+    private val speciesByName: Map<String, Species> by lazy { dex.species.associateBy { it.name } }
+
+    private data class EvoOpt(val to: Species, val level: Int?, val item: String?, val cond: String?)
+
+    /**
+     * What a Pokemon can evolve into, from the evolution edges (level, item, condition). A plain species gets its
+     * ordinary evolutions; a regional form gets only its own (Alolan Rattata -> Alolan Raticate, Galarian Meowth ->
+     * Perrserker). Without edge data (tests, old installs) the older level-only rules are used.
+     */
+    private fun evolutionOptions(id: Int): List<EvoOpt> {
+        if (shop.edges.isEmpty()) return legacyOptions(id)
+        val cur = dex.species(id) ?: return emptyList()
+        if (cur.isForm && cur.formKind != "regional" && cur.formKind != "other") return emptyList()
+        val out = mutableListOf<EvoOpt>()
+        fun add(e: EvoEdge) {
+            val t = dex.species(e.to) ?: return
+            if (out.any { it.to.id == t.id }) return
+            out += EvoOpt(t, e.level, e.item, e.cond ?: if (e.level == null && e.item == null) "special condition" else null)
+        }
+        shop.edges.filter { it.from == id }.forEach { add(it) }
+        if (!cur.isForm) {
+            for (e in shop.edges) {
+                if (e.from != null) continue
+                val t = dex.species(e.to) ?: continue
+                val parent = (if (t.isForm) dex.species(t.speciesId) else t)?.evolvesFromId
+                if (parent == id) add(e)
+            }
+            for (c in children[id].orEmpty()) {
+                if (c.name in regionalVia || shop.edges.any { it.to == c.id }) continue
+                out += EvoOpt(c, c.evolvesAtLevel, null, if (c.evolvesAtLevel == null) "special condition" else null)
+            }
+        } else if (cur.region.isNotEmpty()) {
+            for (child in dex.species.filter { it.evolvesFromId == cur.speciesId && it.name !in regionalVia }) {
+                val f = dex.formsOf(child.id).firstOrNull { it.formKind == cur.formKind && it.region == cur.region } ?: continue
+                if (out.none { it.to.id == f.id }) out += EvoOpt(f, child.evolvesAtLevel, null, null)
+            }
+        }
+        return out
+    }
+
+    private fun legacyOptions(id: Int): List<EvoOpt> {
+        val cur = dex.species(id) ?: return emptyList()
+        fun opt(t: Species, lv: Int?) = EvoOpt(t, lv, null, if (lv == null) "special condition" else null)
+        if (!cur.isForm) {
+            return dex.species.filter { it.evolvesFromId == id && it.name !in regionalVia }.map { opt(it, it.evolvesAtLevel) }
+        }
+        if (cur.formKind != "regional" && cur.formKind != "other") return emptyList()
+        val special = regionalVia.filter { (_, form) -> formByName[form]?.id == cur.id }
+            .mapNotNull { speciesByName[it.key] }.map { opt(it, it.evolvesAtLevel) }
+        val sameRegion = if (cur.region.isEmpty()) emptyList() else
+            dex.species.filter { it.evolvesFromId == cur.speciesId && it.name !in regionalVia }.mapNotNull { child ->
+                dex.formsOf(child.id).firstOrNull { it.formKind == cur.formKind && it.region == cur.region }?.let { opt(it, child.evolvesAtLevel) }
+            }
+        return special + sameRegion
+    }
+
+    /** "Lv 28 + Soul Stone" style text for how [toId] is reached, or null when unknown. */
+    private fun howText(toId: Int): String? {
+        val es = shop.edges.filter { it.to == toId }
+        if (es.isEmpty()) return null
+        return es.joinToString(" or ") { e ->
+            listOfNotNull(e.level?.let { "Lv $it" }, e.item?.let { shop.name(it) }, e.cond).joinToString(" + ")
+        }.ifBlank { null }
+    }
 
     /**
      * The whole evolution family as a flat list; each node says which node it evolves from.
@@ -188,9 +270,9 @@ class Api(private val dex: Pokedex, private val store: Store, teamSize: Int = 6)
         while (queue.isNotEmpty()) {
             val cur = queue.removeFirst()
             val via = regionalVia[cur.name]?.let { formByName[it] }
-            val variants = dex.formsOf(cur.id).map { formChip(it) }
+            val variants = dex.formsOf(cur.id).map { formChip(it) + mapOf("how" to howText(it.id)) }
             nodes += mapOf("id" to cur.id, "n" to cur.displayName, "t" to cur.types.map { it.name.lowercase() }, "from" to cur.evolvesFromId, "lvl" to cur.evolvesAtLevel,
-                "variants" to variants, "via" to via?.id, "viaName" to via?.displayName, "art" to cur.artFlags)
+                "variants" to variants, "via" to via?.id, "viaName" to via?.displayName, "art" to cur.artFlags, "how" to howText(cur.id))
             queue.addAll(children[cur.id].orEmpty())
         }
         return mapOf("current" to s0.id, "nodes" to nodes)
@@ -236,9 +318,9 @@ class Api(private val dex: Pokedex, private val store: Store, teamSize: Int = 6)
         roster.find(a["uid"].str()) ?: error("That Pokemon is no longer in your collection.")
 
     private fun card(p: CaughtPokemon): Map<String, Any?> {
-        val s = dex.species(p.speciesId)
+        val s = dex.species(p.looks) ?: dex.species(p.speciesId)
         return mapOf(
-            "uid" to p.uid, "id" to p.speciesId, "n" to p.fullName(dex), "species" to (s?.displayName ?: "?"),
+            "uid" to p.uid, "id" to p.looks, "base" to p.speciesId, "form" to p.form, "n" to p.fullName(dex), "species" to (s?.displayName ?: "?"),
             "t" to (s?.types ?: emptyList()).map { it.name.lowercase() },
             "lv" to p.level, "hp" to p.hp, "maxHp" to p.maxHp, "xp" to p.exp, "xpNext" to p.expToNext,
             "team" to roster.isOnTeam(p.uid),
@@ -267,12 +349,18 @@ class Api(private val dex: Pokedex, private val store: Store, teamSize: Int = 6)
             },
             "known" to p.known.mapNotNull { id -> moveBrief(id)?.plus("slot" to (1..6).firstOrNull { p.slotMoveId(it) == id }) },
             "learnable" to p.learnOptions(s).mapNotNull { o ->
-                moveBrief(o.entry.moveId)?.plus(mapOf("method" to methodName(o.entry.method), "lvReq" to o.entry.level, "ok" to o.available, "lvOk" to (p.level >= o.entry.level)))
+                val tm = tmNeed(p, o.entry.moveId, s)
+                moveBrief(o.entry.moveId)?.plus(mapOf("method" to methodName(o.entry.method), "lvReq" to o.entry.level,
+                    "ok" to (o.available && (tm == null || wallet.count(tm.id) > 0)), "lvOk" to (p.level >= o.entry.level),
+                    "tm" to tm?.name, "hasTm" to (tm?.let { wallet.count(it.id) > 0 })))
             },
-            "evolutions" to dex.species.filter { it.evolvesFromId == p.speciesId }.map { c ->
-                mapOf("id" to c.id, "n" to c.displayName, "t" to c.types.map { it.name.lowercase() }, "lvl" to c.evolvesAtLevel,
-                    "ok" to (c.evolvesAtLevel?.let { p.level >= it } ?: true))
+            "evolutions" to evolutionOptions(p.speciesId).map { o ->
+                val owned = o.item?.let { wallet.count(it) > 0 } ?: true
+                mapOf("id" to o.to.id, "n" to o.to.displayName, "t" to o.to.types.map { it.name.lowercase() }, "lvl" to o.level,
+                    "item" to o.item?.let { shop.name(it) }, "hasItem" to owned, "cond" to o.cond,
+                    "ok" to ((o.level?.let { p.level >= it } ?: true) && owned))
             },
+            "forms" to formsFor(p),
             "expToNextAbs" to p.expToNext, "maxLevel" to (p.level >= BattleMath.MAX_LEVEL),
         )
     }
@@ -287,14 +375,16 @@ class Api(private val dex: Pokedex, private val store: Store, teamSize: Int = 6)
         save(); return pokemonDetail(p)
     }
 
-    /** Evolves one of the player's Pokemon: by level where the games use a level, otherwise [conditionMet] is needed (stone, trade...). */
+    /** Evolves one of the player's Pokemon. Needs the level, the item (which is used up) and, for conditions the app can't see, [conditionMet]. */
     private fun evolve(a: Map<String, Any?>): Any {
         val p = mine(a)
         val to = dex.species(a["to"].int()) ?: error("Unknown Pokemon.")
-        require(to.evolvesFromId == p.speciesId) { "That isn't an evolution of this Pokemon." }
-        val need = to.evolvesAtLevel
-        if (need != null) require(p.level >= need) { "${to.displayName} needs level $need (this Pokemon is level ${p.level})." }
-        else require(a["conditionMet"] == true) { "Confirm the evolution condition was met." }
+        val o = evolutionOptions(p.speciesId).firstOrNull { it.to.id == to.id } ?: error("That isn't an evolution of this Pokemon.")
+        check(p.form == 0) { "Change back from its special form before evolving." }
+        o.level?.let { require(p.level >= it) { "${to.displayName} needs level $it (this Pokemon is level ${p.level})." } }
+        o.item?.let { require(wallet.count(it) > 0) { "${to.displayName} needs a ${shop.name(it)} (buy one in Poke'Mart)." } }
+        o.cond?.let { require(a["conditionMet"] == true) { "Confirm the condition was met: $it." } }
+        o.item?.let { wallet.remove(it) }
         p.evolveTo(to.id)
         save(); return pokemonDetail(p)
     }
@@ -304,6 +394,7 @@ class Api(private val dex: Pokedex, private val store: Store, teamSize: Int = 6)
         val p = mine(a)
         val s = dex.species(p.speciesId) ?: error("Unknown species")
         val unlocked = if (a["conditionMet"] == true) LearnMethod.values().toSet() else emptySet()
+        tmNeed(p, a["move"].int(), s)?.let { require(wallet.count(it.id) > 0) { "You need the ${it.name} in your bag (buy it in Poke'Mart)." } }
         when (p.learn(a["move"].int(), s, unlocked)) {
             LearnResult.LEARNED -> {}
             LearnResult.ALREADY_KNOWN -> error("Already known.")
@@ -324,6 +415,176 @@ class Api(private val dex: Pokedex, private val store: Store, teamSize: Int = 6)
         }
         save()
         return pokemonDetail(p) + mapOf("levelsGained" to g.levelsGained, "newMoves" to g.newMoves.mapNotNull { moveBrief(it) })
+    }
+
+    // ---------------------------------------------------------------- money, shop, bag
+
+    private fun stage3Owned(): Int = roster.base.count { info.isThird(dex.species(it.speciesId)?.speciesId ?: it.speciesId) }
+
+    /** Why the Mega Stone shelf is closed, or null when it is open. */
+    private fun megaLock(): String? {
+        val n = stage3Owned()
+        val parts = mutableListOf<String>()
+        if (n < Economy.MEGA_UNLOCK_STAGE3) parts += "own ${Economy.MEGA_UNLOCK_STAGE3} fully evolved Stage-3 Pokemon ($n so far)"
+        if (wallet.wins < Economy.MEGA_UNLOCK_WINS) parts += "win ${Economy.MEGA_UNLOCK_WINS} battles (${wallet.wins} so far)"
+        return if (parts.isEmpty()) null else "Locked: " + parts.joinToString(" and ")
+    }
+
+    private fun isMegaShelf(i: Item) = i.kind == "mega" || i.category == "Mega access"
+
+    private fun walletView(): Map<String, Any?> = mapOf(
+        "money" to wallet.money, "wins" to wallet.wins, "tmNeedsItem" to wallet.tmNeedsItem,
+        "stage3" to stage3Owned(), "megaLock" to megaLock(), "npcs" to wallet.npcs.size,
+        "bag" to wallet.bag.entries.mapNotNull { (id, n) ->
+            shop.item(id)?.let { mapOf("id" to id, "n" to it.name, "qty" to n, "c" to it.category, "k" to it.kind, "sell" to it.sellPrice, "sellable" to it.sellable) }
+        }.sortedWith(compareBy({ it["c"] as String }, { it["n"] as String })),
+        "trainers" to Economy.TRAINERS.map { mapOf("n" to it.first, "base" to it.second) },
+        "teamPercent" to Economy.teamPercent(roster.team.size),
+    )
+
+    private fun shopView(a: Map<String, Any?>): Any {
+        val cat = a["cat"] as String?
+        val q = (a["q"] as String?).orEmpty().trim().lowercase()
+        val lock = megaLock()
+        val cats = shop.items.map { it.category }.distinct()
+        val items = shop.items.filter { (cat.isNullOrEmpty() || it.category == cat) && (q.isEmpty() || it.name.lowercase().contains(q)) }.take(250).map { i ->
+            val locked = if (isMegaShelf(i)) lock else null
+            val owned = wallet.count(i.id)
+            val why = when {
+                locked != null -> locked
+                i.unique && owned > 0 -> "Already owned"
+                i.price > wallet.money -> "Not enough money"
+                else -> null
+            }
+            mapOf("id" to i.id, "n" to i.name, "c" to i.category, "k" to i.kind, "p" to i.price, "sell" to i.sellPrice, "sellable" to i.sellable,
+                "owned" to owned, "canBuy" to (why == null), "why" to why, "locked" to (locked != null))
+        }
+        return mapOf("cats" to cats, "items" to items, "money" to wallet.money, "megaLock" to lock)
+    }
+
+    private fun itemArg(a: Map<String, Any?>): Pair<Item, Int> {
+        val i = shop.item(a["id"].str()) ?: error("Unknown item.")
+        val qty = a["qty"].intOrNull() ?: 1
+        require(qty in 1..99) { "Quantity must be 1 to 99." }
+        return i to qty
+    }
+
+    /** A purchase may never push the balance below zero (even though fights can). */
+    private fun buy(a: Map<String, Any?>): Any {
+        val (i, qty) = itemArg(a)
+        if (isMegaShelf(i)) megaLock()?.let { error(it) }
+        if (i.unique) { require(qty == 1) { "You only need one ${i.name}." }; require(wallet.count(i.id) == 0) { "You already own ${i.name}." } }
+        val total = i.price * qty
+        require(total <= wallet.money) { "Not enough money: ${i.name} x$qty costs \u20bd$total and you have \u20bd${wallet.money}." }
+        wallet.money -= total
+        wallet.add(i.id, qty)
+        save(); return walletView()
+    }
+
+    private fun sell(a: Map<String, Any?>): Any {
+        val (i, qty) = itemArg(a)
+        require(i.sellable) { "${i.name} can't be sold." }
+        require(wallet.count(i.id) >= qty) { "You only have ${wallet.count(i.id)} ${i.name}." }
+        wallet.remove(i.id, qty)
+        wallet.money += i.sellPrice * qty
+        save(); return walletView()
+    }
+
+    /** Using a consumable just removes it from the bag; the effect is applied by hand at the table. */
+    private fun useItem(a: Map<String, Any?>): Any {
+        val (i, qty) = itemArg(a)
+        require(i.kind in setOf("ball", "heal", "status", "battle", "vitamin", "berry", "held", "other")) { "${i.name} isn't used up this way." }
+        require(wallet.remove(i.id, qty)) { "You don't have ${i.name}." }
+        save(); return walletView() + mapOf("used" to i.name)
+    }
+
+    /** NPC fight result: the winner of a first fight gets base x level x team modifier, repeats 20%; a loss costs the penalty. */
+    private fun npcResult(a: Map<String, Any?>): Any {
+        val team = roster.team
+        require(team.isNotEmpty()) { "Your team is empty." }
+        val level = a["level"].intOrNull() ?: team.maxOf { it.level }
+        val size = a["size"].intOrNull() ?: team.size
+        val win = a["win"] == true
+        if (!win) {
+            val pay = Economy.penalty(level, size)
+            wallet.money -= pay
+            save(); return mapOf("win" to false, "amount" to -pay, "balance" to wallet.money)
+        }
+        val base = a["base"].int()
+        require(base > 0) { "Pick a trainer type." }
+        val key = wallet.npcKey((a["name"] as String?).orEmpty())
+        require(key.isNotEmpty()) { "Give the trainer a name so repeat fights can be recognised." }
+        val repeat = (wallet.npcs[key] ?: 0) > 0
+        val bonus = ((a["bonus"] as Number?)?.toLong() ?: 0L).coerceAtLeast(0)
+        val amount = Economy.reward(base, level, size, repeat) + bonus
+        wallet.money += amount
+        wallet.wins++
+        wallet.npcs[key] = (wallet.npcs[key] ?: 0) + 1
+        save(); return mapOf("win" to true, "amount" to amount, "repeat" to repeat, "balance" to wallet.money, "wins" to wallet.wins)
+    }
+
+    /** The TM item this move needs right now (level 40 TM moves), or null when none applies. */
+    private fun tmNeed(p: CaughtPokemon, moveId: Int, s: Species): Item? {
+        if (!wallet.tmNeedsItem) return null
+        val tm = shop.tmFor(moveId) ?: return null
+        val es = s.learnset.filter { it.moveId == moveId }
+        if (es.none { it.method == LearnMethod.MACHINE }) return null
+        if (es.any { it.method == LearnMethod.LEVEL_UP && p.level >= it.level }) return null
+        return tm
+    }
+
+    // ---------------------------------------------------------------- form changes (Mega Evolution etc.)
+
+    private fun formsFor(p: CaughtPokemon): Map<String, Any?> {
+        val options = mutableListOf<Map<String, Any?>>()
+        fun add(f: Species, kind: String, items: List<String>, ok: Boolean, why: String?) {
+            options += mapOf("id" to f.id, "n" to f.displayName, "kind" to kind, "items" to items.map { shop.name(it) }, "ok" to ok, "why" to why,
+                "t" to f.types.map { it.name.lowercase() })
+        }
+        if (p.form == 0) {
+            val inUse = { formId: Int -> roster.base.count { it.form == formId } }
+            val megas = shop.mega.filter { it.speciesId == p.speciesId }
+            for (m in megas) {
+                val f = dex.species(m.formId) ?: continue
+                val why = when {
+                    wallet.count(FormChanges.MEGA_RING) == 0 -> "Needs the Mega Ring"
+                    wallet.count(m.itemId) == 0 -> "Needs ${shop.name(m.itemId)}"
+                    inUse(m.formId) >= wallet.count(m.itemId) -> "${shop.name(m.itemId)} is already on another Pokemon"
+                    else -> null
+                }
+                add(f, "mega", listOf(FormChanges.MEGA_RING, m.itemId), why == null, why)
+            }
+            val dragonAscent = dex.moves.values.firstOrNull { it.name == "dragon-ascent" }?.id
+            formByName[FormChanges.RAYQUAZA]?.takeIf { it.speciesId == p.speciesId && megas.isEmpty() }?.let { f ->
+                val knows = dragonAscent != null && dragonAscent in p.known
+                add(f, "mega", emptyList(), knows, if (knows) null else "Needs to know Dragon Ascent")
+            }
+            for (r in FormChanges.RULES) {
+                val f = formByName[r.form]?.takeIf { it.speciesId == p.speciesId } ?: continue
+                val fuse = r.fuse?.let { speciesByName[it] }
+                val why = when {
+                    wallet.count(r.item) == 0 -> "Needs ${shop.name(r.item)}"
+                    fuse != null && roster.base.none { it.speciesId == fuse.id } -> "Needs ${fuse.displayName} in your collection"
+                    else -> null
+                }
+                add(f, if (r.temporary) "primal" else "form", listOf(r.item), why == null, why)
+            }
+        }
+        val cur = if (p.form != 0) dex.species(p.form)?.displayName else null
+        return mapOf("current" to cur, "currentId" to p.form, "options" to options)
+    }
+
+    private fun formChange(a: Map<String, Any?>): Any {
+        val p = mine(a)
+        val to = a["to"].int()
+        if (to == 0) { p.form = 0 } else {
+            check(p.form == 0) { "Change back first." }
+            @Suppress("UNCHECKED_CAST")
+            val opt = (formsFor(p)["options"] as List<Map<String, Any?>>).firstOrNull { it["id"] == to } ?: error("That form isn't available for this Pokemon.")
+            require(opt["ok"] == true) { (opt["why"] as String?) ?: "Requirements not met." }
+            p.form = to
+        }
+        save(); return pokemonDetail(p)
     }
 
     // ---------------------------------------------------------------- random pokemon picker
@@ -406,9 +667,19 @@ class Api(private val dex: Pokedex, private val store: Store, teamSize: Int = 6)
             mapOf("uid" to p.uid, "n" to p.fullName(dex), "id" to p.speciesId, "exp" to xp, "lv" to p.level, "levelsGained" to g.levelsGained,
                 "hp" to p.hp, "maxHp" to p.maxHp, "newMoves" to g.newMoves.mapNotNull { moveBrief(it) })
         }
+        val view = st["view"].obj()
+        var money = 0L
+        if (st["role"] != "solo") {
+            money = (view["money"] as Number?)?.toLong() ?: 0L
+            wallet.money += money
+        }
+        // Every won battle counts toward the victory total, wild ones included (wild battles pay no money).
+        if (view["result"] == "win") wallet.wins++
+        // Mega Evolution and Primal Reversion only last for the battle.
+        roster.base.forEach { if (it.form != 0 && dex.species(it.form)?.formKind in setOf("mega", "primal")) it.form = 0 }
         if (st["role"] == "solo") enc?.let { e -> if (e.phase == Encounter.Phase.CHOSEN) e.fought(st["view"].obj()["result"] == "win") }
         outcomeApplied = true; save()
-        return mapOf("applied" to true, "results" to results)
+        return mapOf("applied" to true, "results" to results, "money" to money, "balance" to wallet.money, "wins" to wallet.wins)
     }
 
     // ---------------------------------------------------------------- capture

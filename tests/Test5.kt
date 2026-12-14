@@ -296,7 +296,10 @@ fun encounterApiTests(assetsDir: String) {
     val over = st()["view"].obj()["over"] == true
     check("eapi: wild battle finishes", over)
     check("eapi: capture refused before finish is recorded", bad("encCapture"))
+    val winsBefore = api.wallet.wins; val moneyBefore = api.wallet.money
+    val wonWild = st()["view"].obj()["result"] == "win"
     d("bFinish")
+    check("eapi: wild win counts as a victory, no money", api.wallet.wins == winsBefore + (if (wonWild) 1 else 0) && api.wallet.money == moneyBefore)
     val after = d("encState").obj()
     check("eapi: ladder ends after the fight", after["phase"] == "fought" && (after["won"] == true) == (st()["view"].obj()["result"] == "win"))
     check("eapi: rolling after the fight refused", bad("encRoll", """{"value":3}"""))
@@ -404,4 +407,22 @@ fun moveLevelTests(assetsDir: String) {
     val after = d("evolve", """{"uid":"$uid","to":5}""").obj()
     check("evolve: now Charmeleon, level and moves kept", after["id"].int() == 5 && after["lv"].int() == lv && after["known"].list().isNotEmpty())
     check("evolve: Charizard needs 36 (level $lv)", lv < 36 || d("evolve", """{"uid":"$uid","to":6}""").obj()["id"].int() == 6)
+    // regional forms evolve too
+    fun evoOf(id: Int, lv: Int): Pair<String, List<Map<String, Any?>>> {
+        val u = d("capture", """{"id":$id,"level":$lv}""").obj()["uid"].toString()
+        return u to d("pokemon", """{"uid":"$u"}""").obj()["evolutions"].list().map { it.obj() }
+    }
+    val (gm, gmEvo) = evoOf(10161, 30)
+    check("regional: Galarian Meowth -> Perrserker only (Lv 28)", gmEvo.size == 1 && gmEvo[0]["id"].int() == 863 && gmEvo[0]["lvl"].int() == 28 && gmEvo[0]["ok"] == true)
+    check("regional: plain Meowth -> Persian, not Perrserker", evoOf(52, 30).second.map { it["id"].int() } == listOf(53))
+    val after2 = d("evolve", """{"uid":"$gm","to":863}""").obj()
+    check("regional: evolved into Perrserker", after2["id"].int() == 863)
+    check("regional: plain Linoone can't become Obstagoon", evoOf(264, 40).second.none { it["id"].int() == 862 })
+    check("regional: Galarian Linoone -> Obstagoon", evoOf(dex.forms.first { it.name == "linoone-galar" }.id, 40).second.map { it["id"].int() } == listOf(862))
+    check("regional: Galarian Zigzagoon -> Galarian Linoone", evoOf(dex.forms.first { it.name == "zigzagoon-galar" }.id, 25).second.map { it["id"].int() } == listOf(dex.forms.first { it.name == "linoone-galar" }.id))
+    check("regional: Alolan Rattata -> Alolan Raticate", evoOf(dex.forms.first { it.name == "rattata-alola" }.id, 25).second.map { it["id"].int() } == listOf(dex.forms.first { it.name == "raticate-alola" }.id))
+    check("regional: Galarian Farfetch'd needs a condition for Sirfetch'd", evoOf(dex.forms.first { it.name == "farfetchd-galar" }.id, 5).second.let { l -> l.size == 1 && l[0]["lvl"] == null })
+    check("regional: Paldean Wooper -> Clodsire, plain Wooper -> Quagsire only", evoOf(dex.forms.first { it.name == "wooper-paldea" }.id, 25).second.map { it["id"].int() } == listOf(980) && evoOf(194, 25).second.map { it["id"].int() } == listOf(195))
+    check("regional: Hisuian Qwilfish -> Overqwil", evoOf(dex.forms.first { it.name == "qwilfish-hisui" }.id, 10).second.map { it["id"].int() } == listOf(904))
+    check("regional: megas don't evolve", evoOf(dex.forms.first { it.formKind == "mega" }.id, 50).second.isEmpty())
 }

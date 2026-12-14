@@ -34,14 +34,22 @@ class CaughtPokemon(
             nickname = o["nick"] as String?,
             known = o["known"].list().map { it.int() }.toMutableList(),
             slots = o["slots"].list().map { it.int() }.toIntArray(),
-        )
+        ).also { it.form = o["form"].intOrNull() ?: 0 }
     }
 
     /** Which species this is. Changes when it evolves. */
     var speciesId: Int = speciesId; private set
 
     /** Turns it into [target] (an evolution). Level, EXP, nickname, known moves and slots all stay. */
-    fun evolveTo(target: Int) { speciesId = target }
+    fun evolveTo(target: Int) { speciesId = target; form = 0 }
+
+    /**
+     * An alternate form it is wearing right now (Mega Charizard X, Primal Groudon, Kyurem Black...), or 0.
+     * [speciesId] stays the real Pokemon; only its look and types change.
+     */
+    var form: Int = 0
+    /** The id whose picture and types it currently shows. */
+    val looks: Int get() = if (form != 0) form else speciesId
 
     init { require(slots.size == SLOT_COUNT); slots[0] = 0 }
 
@@ -146,10 +154,10 @@ class CaughtPokemon(
 
     fun toJson(): Map<String, Any?> = linkedMapOf(
         "uid" to uid, "sp" to speciesId, "lv" to level, "xp" to exp, "hp" to hp,
-        "nick" to nickname, "known" to known.toList(), "slots" to slots.toList(),
+        "nick" to nickname, "known" to known.toList(), "slots" to slots.toList(), "form" to form,
     )
 
-    fun fullName(dex: Pokedex): String = nickname ?: dex.species(speciesId)?.displayName ?: "#$speciesId"
+    fun fullName(dex: Pokedex): String = nickname ?: dex.species(looks)?.displayName ?: dex.species(speciesId)?.displayName ?: "#$speciesId"
 }
 
 data class CaptureResult(val pokemon: CaughtPokemon, val toTeam: Boolean)
@@ -235,7 +243,7 @@ class Roster(
 val NIL_MOVE = MoveSpec("(nil)", PType.NORMAL, Category.STATUS, 100)
 
 fun CaughtPokemon.toCombatant(dex: Pokedex): Combatant {
-    val sp = requireNotNull(dex.species(speciesId)) { "Unknown species $speciesId" }
+    val sp = requireNotNull(dex.species(looks) ?: dex.species(speciesId)) { "Unknown species $speciesId" }
     return Combatant(fullName(dex), sp.types, level, sp.isLegendary, maxHp, hp)
 }
 
