@@ -25,6 +25,8 @@ class Api(private val dex: Pokedex, private val store: Store, teamSize: Int = 6,
     } ?: Roster(teamSize)
     val wallet: Wallet = loaded?.let { text -> runCatching { Wallet.fromJson(Json.parse(text).obj()["wallet"]?.obj()) }.getOrNull() } ?: Wallet()
 
+    init { roster.base.forEach { it.setBigHp(dex.bigHp(it.speciesId)) } }
+
     val link = BattleLink(dex)
     private var outcomeApplied = false
 
@@ -64,7 +66,8 @@ class Api(private val dex: Pokedex, private val store: Store, teamSize: Int = 6,
         "addExp" -> addExp(a)
         "bHost" -> { checkTeam(); outcomeApplied = false; val port = link.host(playerName(a)) { roster.team.map { it.toJson() } }; mapOf("port" to port, "ips" to BattleLink.localAddresses()) }
         "bJoin" -> { checkTeam(); outcomeApplied = false; link.join(playerName(a), a["ip"].str(), a["port"].intOrNull() ?: BattleLink.PORT, roster.team.map { it.toJson() }); true }
-        "bState" -> link.state() + mapOf("applied" to outcomeApplied)
+        "bState" -> link.state().let { st -> st + mapOf("applied" to outcomeApplied, "formOptions" to battleFormOptions(st)) }
+        "bForm" -> battleForm(a)
         "bLead" -> { link.lead(a["idx"].int()); true }
         "bAct" -> { link.act(a["kind"].str(), a["n"].int()); true }
         "bLeave" -> { link.close(); true }
@@ -148,7 +151,7 @@ class Api(private val dex: Pokedex, private val store: Store, teamSize: Int = 6,
             "n" to s.displayName, "g" to s.generation, "t" to s.types.map { it.name.lowercase() },
             "lg" to s.legendary, "my" to s.mythical, "bb" to s.baby,
             "genus" to s.genus, "summary" to s.summary,
-            "heightM" to s.heightDm / 10.0, "weightKg" to s.weightHg / 10.0,
+            "bigHp" to dex.bigHp(s.id), "heightM" to s.heightDm / 10.0, "weightKg" to s.weightHg / 10.0,
             "abilities" to s.abilities,
             "stats" to statNames.map { (label, key) -> mapOf("k" to label, "v" to (s.baseStats[key] ?: 0)) },
             "total" to s.baseStatTotal,
@@ -386,6 +389,7 @@ class Api(private val dex: Pokedex, private val store: Store, teamSize: Int = 6,
         o.cond?.let { require(a["conditionMet"] == true) { "Confirm the condition was met: $it." } }
         o.item?.let { wallet.remove(it) }
         p.evolveTo(to.id)
+        p.setBigHp(dex.bigHp(to.id))
         save(); return pokemonDetail(p)
     }
 
@@ -559,6 +563,10 @@ class Api(private val dex: Pokedex, private val store: Store, teamSize: Int = 6,
                 val knows = dragonAscent != null && dragonAscent in p.known
                 add(f, "mega", emptyList(), knows, if (knows) null else "Needs to know Dragon Ascent")
             }
+            for (g in dex.formsOf(p.speciesId).filter { it.formKind == "gmax" }) {
+                val has = wallet.count("dynamax-band") > 0
+                add(g, "gmax", listOf("dynamax-band"), has, if (has) null else "Needs the Dynamax Band")
+            }
             for (r in FormChanges.RULES) {
                 val f = formByName[r.form]?.takeIf { it.speciesId == p.speciesId } ?: continue
                 val fuse = r.fuse?.let { speciesByName[it] }
@@ -574,15 +582,36 @@ class Api(private val dex: Pokedex, private val store: Store, teamSize: Int = 6,
         return mapOf("current" to cur, "currentId" to p.form, "options" to options)
     }
 
+    /** Forms my active Pokemon could take right now in the battle (once per match, free action). */
+    private fun battleFormOptions(st: Map<String, Any?>): List<Any?> {
+        val v = (st["view"] as? Map<*, *>) ?: return emptyList()
+        if (v["phase"] != "pick" || v["formUsed"] == true || v["picked"] == true) return emptyList()
+        val team = v["team"] as? List<*> ?: return emptyList()
+        val me = team.getOrNull((v["active"] as? Number)?.toInt() ?: return emptyList()) as? Map<*, *> ?: return emptyList()
+        if (me["fainted"] == true || ((me["form"] as? Number)?.toInt() ?: 0) != 0) return emptyList()
+        val p = roster.find(me["uid"] as? String ?: return emptyList()) ?: return emptyList()
+        if (p.form != 0) return emptyList()
+        @Suppress("UNCHECKED_CAST")
+        return formsFor(p)["options"] as List<Any?>
+    }
+
+    private fun battleForm(a: Map<String, Any?>): Any {
+        val to = a["to"].int()
+        val opt = battleFormOptions(link.state()).map { it.obj() }.firstOrNull { it["id"] == to } ?: error("That form change isn't available right now.")
+        require(opt["ok"] == true) { (opt["why"] as String?) ?: "Requirements not met." }
+        link.form(to)
+        return true
+    }
+
     private fun formChange(a: Map<String, Any?>): Any {
         val p = mine(a)
         val to = a["to"].int()
-        if (to == 0) { p.form = 0 } else {
+        if (to == 0) { p.changeForm(0) } else {
             check(p.form == 0) { "Change back first." }
             @Suppress("UNCHECKED_CAST")
             val opt = (formsFor(p)["options"] as List<Map<String, Any?>>).firstOrNull { it["id"] == to } ?: error("That form isn't available for this Pokemon.")
             require(opt["ok"] == true) { (opt["why"] as String?) ?: "Requirements not met." }
-            p.form = to
+            p.changeForm(to)
         }
         save(); return pokemonDetail(p)
     }
@@ -676,7 +705,7 @@ class Api(private val dex: Pokedex, private val store: Store, teamSize: Int = 6,
         // Every won battle counts toward the victory total, wild ones included (wild battles pay no money).
         if (view["result"] == "win") wallet.wins++
         // Mega Evolution and Primal Reversion only last for the battle.
-        roster.base.forEach { if (it.form != 0 && dex.species(it.form)?.formKind in setOf("mega", "primal")) it.form = 0 }
+        roster.base.forEach { if (it.form != 0 && dex.species(it.form)?.formKind in setOf("mega", "primal", "gmax")) it.changeForm(0) }
         if (st["role"] == "solo") enc?.let { e -> if (e.phase == Encounter.Phase.CHOSEN) e.fought(st["view"].obj()["result"] == "win") }
         outcomeApplied = true; save()
         return mapOf("applied" to true, "results" to results, "money" to money, "balance" to wallet.money, "wins" to wallet.wins)

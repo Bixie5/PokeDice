@@ -24,6 +24,8 @@ class CaughtPokemon(
     var nickname: String? = null,
     val known: MutableList<Int> = mutableListOf(),
     val slots: IntArray = IntArray(SLOT_COUNT),
+    form: Int = 0,
+    bigHp: Boolean = false,
 ) {
     companion object {
         const val SLOT_COUNT = 6
@@ -34,7 +36,8 @@ class CaughtPokemon(
             nickname = o["nick"] as String?,
             known = o["known"].list().map { it.int() }.toMutableList(),
             slots = o["slots"].list().map { it.int() }.toIntArray(),
-        ).also { it.form = o["form"].intOrNull() ?: 0 }
+            form = o["form"].intOrNull() ?: 0, bigHp = o["big"] == true,
+        )
     }
 
     /** Which species this is. Changes when it evolves. */
@@ -47,7 +50,9 @@ class CaughtPokemon(
      * An alternate form it is wearing right now (Mega Charizard X, Primal Groudon, Kyurem Black...), or 0.
      * [speciesId] stays the real Pokemon; only its look and types change.
      */
-    var form: Int = 0
+    var form: Int = form; private set
+    /** Legendary / mythical / Ultra Beast: max HP starts at 600 instead of 400. */
+    var bigHp: Boolean = bigHp; private set
     /** The id whose picture and types it currently shows. */
     val looks: Int get() = if (form != 0) form else speciesId
 
@@ -55,8 +60,24 @@ class CaughtPokemon(
 
     var level: Int = level.coerceIn(1, BattleMath.MAX_LEVEL); private set
     var exp: Int = exp; private set
-    val maxHp: Int get() = BattleMath.maxHpForLevel(level)
-    var hp: Int = (hp ?: BattleMath.maxHpForLevel(level)).coerceIn(0, BattleMath.maxHpForLevel(level)); private set
+    val maxHp: Int get() = BattleMath.maxHpForLevel(level, bigHp) + if (form != 0) BattleMath.FORM_HP_BONUS else 0
+    var hp: Int = (hp ?: maxHp).coerceIn(0, maxHp); private set
+
+    /** Puts on (or takes off, with 0) an alternate form. Wearing one adds 100 max HP, and 100 current HP when it goes on. */
+    fun changeForm(f: Int) {
+        val was = form != 0
+        form = f
+        if (!was && f != 0 && hp > 0) hp += BattleMath.FORM_HP_BONUS
+        hp = hp.coerceIn(0, maxHp)
+    }
+
+    /** Switches between the 400 and 600 HP curves, keeping the same amount of missing HP. */
+    fun setBigHp(b: Boolean) {
+        if (b == bigHp) return
+        val before = maxHp
+        bigHp = b
+        hp = if (hp > 0) (hp + maxHp - before).coerceIn(0, maxHp) else 0
+    }
     val expToNext: Int get() = if (level >= BattleMath.MAX_LEVEL) 0 else BattleMath.expToNext(level)
 
     fun setHp(value: Int) { hp = value.coerceIn(0, maxHp) }
@@ -154,7 +175,7 @@ class CaughtPokemon(
 
     fun toJson(): Map<String, Any?> = linkedMapOf(
         "uid" to uid, "sp" to speciesId, "lv" to level, "xp" to exp, "hp" to hp,
-        "nick" to nickname, "known" to known.toList(), "slots" to slots.toList(), "form" to form,
+        "nick" to nickname, "known" to known.toList(), "slots" to slots.toList(), "form" to form, "big" to bigHp,
     )
 
     fun fullName(dex: Pokedex): String = nickname ?: dex.species(looks)?.displayName ?: dex.species(speciesId)?.displayName ?: "#$speciesId"
@@ -192,7 +213,7 @@ class Roster(
     fun capture(dex: Pokedex, speciesId: Int, level: Int? = null): CaptureResult {
         requireNotNull(dex.species(speciesId)) { "Unknown species $speciesId" }
         setCaptureLevel(level ?: captureLevel)
-        val p = CaughtPokemon(newId(), speciesId, captureLevel)
+        val p = CaughtPokemon(newId(), speciesId, captureLevel, bigHp = dex.bigHp(speciesId))
         p.known += dex.levelUpMovesUpTo(speciesId, p.level)
         p.autoAssign()
         caught += p

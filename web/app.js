@@ -36,7 +36,7 @@ const tstyle = t => { const c = (TYPES[t] || TYPES.normal)[0]; return `--tb:${mi
 const tchip = t => `<span class="chip type" style="${tstyle(t)};--tc:var(--tx)">${esc(t)}</span>`;
 const tsolid = (t, extra = '') => `<span class="chip solid" style="${tstyle(t)};--tc:var(--tx)">${esc(t)}${extra}</span>`;
 const pad = n => String(n).padStart(3, '0');
-const maxHp = L => 400 + 10 * (L - 1) + (L >= 10 ? 10 : 0);   // same rule as BattleMath.maxHpForLevel (display only)
+const maxHp = (L, big) => (big ? 600 : 400) + 10 * (L - 1) + (L >= 10 ? 10 : 0);   // same rule as BattleMath.maxHpForLevel (display only)
 
 /* ---------------- sprites ---------------- */
 const SPR = 'https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon';
@@ -460,7 +460,7 @@ async function openCapture(s) {
   sheet => {
     const set = v => {
       lv = Math.max(1, Math.min(100, Math.round(+v) || 1));
-      $('#lv', sheet).value = lv; $('#rng', sheet).value = lv; $('#hp', sheet).textContent = maxHp(lv);
+      $('#lv', sheet).value = lv; $('#rng', sheet).value = lv; $('#hp', sheet).textContent = maxHp(lv, s.bigHp);
       $$('[data-q]', sheet).forEach(b => b.classList.toggle('on', +b.dataset.q === lv));
     };
     set(lv);
@@ -927,7 +927,7 @@ function drawArena(st, v) {
   } else if (waitingPick) {
     actions = `<p class="wait">Move locked in. Waiting for ${esc(v.foeName)}…</p>`;
   } else {
-    actions = `<div class="lbl">Choose your move</div><div class="mgrid">${me.slots.map(s => {
+    actions = `${st.formOptions && st.formOptions.length ? '<button class="btn formbtn" id="bform">⚡ Mega / Form change <small>(free · once per battle)</small></button>' : ''}<div class="lbl">Choose your move</div><div class="mgrid">${me.slots.map(s => {
       const m = s.move, mult = m && m.mult != null ? m.mult : null;
       const cls = mult === 0 ? 'imm' : mult > 1 ? 'sup' : mult != null && mult < 1 ? 'res' : '';
       return `<button class="mbtn ${bs.pick === s.slot ? 'sel' : ''}" data-slot="${s.slot}" ${m ? `style="${tstyle(m.t)}"` : ''}>
@@ -959,6 +959,19 @@ function drawArena(st, v) {
 
   $('#leave').onclick = () => (v.over || lost ? battleLeave() : openSheet(`<h2>Leave the battle?</h2><p class="muted">The battle ends for both players and nothing is saved.</p><div class="btn-row"><button class="btn" id="stay">Stay</button><button class="btn danger" id="go">Leave</button></div>`, sh => { $('#stay', sh).onclick = () => closeSheet(); $('#go', sh).onclick = () => { closeSheet(); battleLeave(); }; }));
   $('#leave3')?.addEventListener('click', battleLeave);
+  $('#bform')?.addEventListener('click', () => openSheet(`
+    <h2>Change form</h2>
+    <p class="muted">Doesn't use your turn. ${esc(me.n)} gets +100 max HP and +100 current HP. You can do this once per battle.</p>
+    ${st.formOptions.map(o => `<button class="evo-opt ${o.ok ? '' : 'off'}" data-fo="${o.id}" style="${tstyle(o.t[0])}">${img(S.still(o.id), '', o.n)}<span><b>${esc(o.n)}</b><small>${o.ok ? (o.items.length ? 'Uses ' + esc(o.items.join(' + ')) + ' (kept)' : 'Ready') : esc(o.why)}</small></span></button>`).join('')}
+    <div class="btn-row"><button class="btn" id="cancel">Close</button></div>`,
+  sh => {
+    $('#cancel', sh).onclick = () => closeSheet();
+    $$('[data-fo]', sh).forEach(b => b.onclick = async () => {
+      const o = st.formOptions.find(x => x.id === +b.dataset.fo);
+      if (!o.ok) { toast(o.why); return; }
+      try { await rpc('bForm', { to: o.id }); closeSheet(); toast(`${me.n} became ${o.n}!`); bs.last = ''; } catch (e) { toast(e.message); }
+    });
+  }));
   $('#done')?.addEventListener('click', battleLeave);
   $('#leavewild')?.addEventListener('click', async () => { try { await rpc('encEnd'); } catch (e) { /* nothing open */ } bs.returnTo = '#/'; battleLeave(); toast('You left without capturing'); });
   $('#capwild')?.addEventListener('click', async () => { try { const r = await rpc('encCapture'); bs.cap = r.name; toast(`${r.name} (Lv ${r.level}) captured${r.toTeam ? ' and added to your team' : ' and sent to your base'}`); bs.last = ''; } catch (e) { toast(e.message); } });

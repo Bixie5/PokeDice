@@ -27,6 +27,8 @@ class BattleSession(private val dex: Pokedex, private val dice: Dice = RandomDic
 
     class Fighter(val mon: CaughtPokemon, val c: Combatant) {
         var expGained = 0
+        /** Form it is wearing in this battle (0 = none). Starts as whatever it came in with. */
+        var formId = mon.form
         val uid get() = mon.uid
     }
 
@@ -44,6 +46,9 @@ class BattleSession(private val dex: Pokedex, private val dice: Dice = RandomDic
     var lastTurn: List<String> = emptyList(); private set
     private var lastDetail: Map<String, Any?>? = null
     private val sides = arrayOfNulls<Side>(2)
+    /** Each player gets one form change (Mega Evolution etc.) per battle. */
+    private val formUsed = BooleanArray(2)
+    private val notes = mutableListOf<String>()
     private val leads = arrayOfNulls<Int>(2)
     /** victim -> (attacker -> damage dealt to that victim), used to split EXP. */
     private val dealt = HashMap<Fighter, MutableMap<Fighter, Int>>()
@@ -96,6 +101,28 @@ class BattleSession(private val dex: Pokedex, private val dice: Dice = RandomDic
         else { if (sides.all { it!!.current!!.c.fainted.not() || it.action != null }) { replace(); true } else false }
     }
 
+    /**
+     * Free action (doesn't use the turn): player [i]'s active Pokemon takes form [formId] (Mega Evolution, Primal,
+     * Gigantamax...). Max HP and current HP both go up by 100. Once per player per battle, before locking in a move.
+     */
+    fun transform(i: Int, formId: Int) {
+        check(phase == Phase.PICK) { "Form changes happen while you're picking your move." }
+        val s = side(i)
+        check(s.action == null) { "Change form before you lock in your move." }
+        check(!formUsed[i]) { "You already used your form change this battle." }
+        val f = s.current ?: error("No Pokemon is out.")
+        check(!f.c.fainted) { "That Pokemon has fainted." }
+        check(f.formId == 0) { "${f.c.name} is already in a special form." }
+        val sp = dex.species(formId) ?: error("Unknown form.")
+        check(sp.isForm && sp.speciesId == f.mon.speciesId) { "That isn't a form of ${f.c.name}." }
+        val from = f.c.name
+        f.c.transform(f.mon.nickname ?: sp.displayName, sp.types, BattleMath.FORM_HP_BONUS)
+        f.formId = formId; formUsed[i] = true
+        val note = "${s.name}'s $from became ${sp.displayName}! (+${BattleMath.FORM_HP_BONUS} HP)"
+        notes += note
+        lastTurn = lastTurn + note
+    }
+
     private fun validate(s: Side, a: Action, allowStay: Boolean) {
         when (a) {
             is Action.Attack -> require(a.slot in 1..CaughtPokemon.SLOT_COUNT) { "Slot must be 1-6." }
@@ -111,6 +138,7 @@ class BattleSession(private val dex: Pokedex, private val dice: Dice = RandomDic
 
     private fun resolve() {
         val log = mutableListOf<String>()
+        log += notes; notes.clear()
         val a = side(0); val b = side(1)
         val choice = IntArray(2)
 
@@ -215,7 +243,7 @@ class BattleSession(private val dex: Pokedex, private val dice: Dice = RandomDic
                     "mult" to if (foeTypes != null && mm.category != Category.STATUS) TypeChart.against(mm.type, foeTypes) else null) })
         }
         fun pub(f: Fighter) = mapOf(
-            "uid" to f.uid, "id" to f.mon.looks, "n" to f.c.name, "lv" to f.c.level, "hp" to f.c.hp, "maxHp" to f.c.maxHp,
+            "uid" to f.uid, "id" to (if (f.formId != 0) f.formId else f.mon.speciesId), "form" to f.formId, "n" to f.c.name, "lv" to f.c.level, "hp" to f.c.hp, "maxHp" to f.c.maxHp,
             "t" to f.c.types.map { it.name.lowercase() }, "status" to f.c.status?.label, "confused" to (f.c.confusedTurns > 0),
             "atk" to f.c.stage(Stat.ATK), "def" to f.c.stage(Stat.DEF), "spd" to f.c.stage(Stat.SPD), "fainted" to f.c.fainted,
         )
@@ -236,6 +264,7 @@ class BattleSession(private val dex: Pokedex, private val dice: Dice = RandomDic
             "over" to (phase == Phase.OVER),
             "result" to if (phase == Phase.OVER) (if (winner == null) "draw" else if (winner == i) "win" else "loss") else null,
             "money" to if (phase == Phase.OVER) money(i) else null,
+            "formUsed" to formUsed[i],
         )
     }
 

@@ -21,6 +21,17 @@ class Pokedex(
     fun patternsOf(speciesId: Int): List<Pattern> = patternsBySpecies[speciesId].orEmpty()
 
     fun species(id: Int): Species? = byId[id]
+
+    /** Legendary, mythical and Ultra Beast Pokemon (and their forms) use the bigger HP curve. */
+    fun bigHp(id: Int): Boolean {
+        val s = byId[id] ?: return false
+        val base = byId[s.speciesId] ?: s
+        return s.isLegendary || base.isLegendary || base.id in ULTRA_BEASTS
+    }
+
+    companion object {
+        val ULTRA_BEASTS = setOf(793, 794, 795, 796, 797, 798, 799, 803, 804, 805, 806)
+    }
     fun move(id: Int): MoveData? = moves[id]
 
     enum class Rarity { LEGENDARY, MYTHICAL }

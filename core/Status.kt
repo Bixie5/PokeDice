@@ -92,14 +92,23 @@ object StatMods {
  * [legendary] covers legendary and mythical Pokemon.
  */
 class Combatant(
-    val name: String,
-    val types: List<PType>,
+    name: String,
+    types: List<PType>,
     val level: Int,
     val legendary: Boolean = false,
-    val maxHp: Int = BattleMath.maxHpForLevel(level),
+    maxHp: Int = BattleMath.maxHpForLevel(level),
     hp: Int = maxHp,
 ) {
+    var name: String = name; private set
+    var types: List<PType> = types; private set
+    var maxHp: Int = maxHp; private set
     var hp: Int = hp.coerceIn(0, maxHp); private set
+
+    /** Mid-battle form change: new look and types, and [bonus] more max HP and current HP. */
+    fun transform(newName: String, newTypes: List<PType>, bonus: Int) {
+        name = newName; types = newTypes; maxHp += bonus
+        if (hp > 0) hp = (hp + bonus).coerceAtMost(maxHp)
+    }
 
     var status: Status? = null; private set
     /** Paralysis turns left (ignored when [statusPermanent]). */

@@ -7,15 +7,19 @@ import kotlin.math.roundToInt
 
 object BattleMath {
     const val BASE_HP = 400   // HP at level 1
+    /** Legendary, mythical and Ultra Beast Pokemon: same curve, starting at 600 (L10=700 ... L100=1600). */
+    const val LEGENDARY_BASE_HP = 600
+    /** Mega Evolution, Primal Reversion, Gigantamax and other form changes add this to max HP. */
+    const val FORM_HP_BONUS = 100
     const val MAX_LEVEL = 100
 
     /**
      * Max HP by level: 400 at L1, +10 per level, plus one extra +10 once level >= 10,
      * so every 10th level is a round hundred (L10=500, L20=600 ... L100=1400).
      */
-    fun maxHpForLevel(level: Int): Int {
+    fun maxHpForLevel(level: Int, bigHp: Boolean = false): Int {
         val l = level.coerceIn(1, MAX_LEVEL)
-        return BASE_HP + 10 * (l - 1) + if (l >= 10) 10 else 0
+        return (if (bigHp) LEGENDARY_BASE_HP else BASE_HP) + 10 * (l - 1) + if (l >= 10) 10 else 0
     }
 
     /** Slot 1..6 -> base attack strength. Slot 1 is always 0 (the "nil" slot). */

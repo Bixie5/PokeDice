@@ -85,6 +85,7 @@ class BattleLink(private val dex: Pokedex, private val dice: Dice = RandomDice()
                 }
             }
             "lead" -> if (!guarded { session!!.chooseLead(1, msg["idx"].int()) }) return
+            "form" -> if (!guarded { session!!.transform(1, msg["to"].int()) }) return
             "act" -> if (!guarded {
                 val n = msg["n"].int()
                 session!!.choose(1, if (msg["kind"] == "switch") BattleSession.Action.Switch(n) else BattleSession.Action.Attack(n))
@@ -190,6 +191,16 @@ class BattleLink(private val dex: Pokedex, private val dice: Dice = RandomDice()
             }
             Role.SOLO -> { requireNotNull(session).choose(0, if (kind == "switch") BattleSession.Action.Switch(n) else BattleSession.Action.Attack(n)); autoWild() }
             Role.GUEST -> send(mapOf("t" to "act", "kind" to kind, "n" to n))
+            null -> error("Not in a battle.")
+        }
+    }
+
+    /** Free form change for my active Pokemon (Mega Evolution etc.). */
+    fun form(to: Int) = synchronized(lock) {
+        when (role) {
+            Role.HOST -> { requireNotNull(session) { "Waiting for the other player." }.transform(0, to); pushToGuest() }
+            Role.SOLO -> requireNotNull(session).transform(0, to)
+            Role.GUEST -> send(mapOf("t" to "form", "to" to to))
             null -> error("Not in a battle.")
         }
     }

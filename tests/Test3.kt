@@ -119,7 +119,7 @@ fun dataTests() {
     check("combatant from caught pokemon", c.name == "Bulby" && c.hp == 100 && c.level == 3 && c.types == listOf(PType.GRASS, PType.POISON) && !c.legendary)
     check("slot 1 and empty slots are the nil move", lb.choiceFor(1, dex).move === NIL_MOVE && lb.choiceFor(3, dex).move === NIL_MOVE)
     val lg = roster.capture(dex, 150, 50).pokemon.toCombatant(dex)
-    check("legendary flag carried", lg.legendary && lg.maxHp == BattleMath.maxHpForLevel(50))
+    check("legendary flag carried", lg.legendary && lg.maxHp == BattleMath.maxHpForLevel(50, true))
     val fighter = roster.capture(dex, 4, 10).pokemon
     val ch = fighter.choiceFor(fighter.slots.indexOfFirst { it == 52 } + 1, dex)
     check("ember slot -> Ember MoveSpec", ch.move.name == "Ember" && ch.slot >= 2)

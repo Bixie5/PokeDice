@@ -1,4 +1,5 @@
 import pokedice.data.*
+import pokedice.core.*
 import java.io.File
 
 fun economyTests(assetsDir: String) {
@@ -143,5 +144,73 @@ private fun pvpMoneyTest(dex: Pokedex, shop: Shop) {
     check("pvp: loser pays 36 (Lv3 x20 x60%), winner gets exactly that", a.wallet.money == 36L && b.wallet.money == -36L)
     check("pvp: winner's victory counted", a.wallet.wins == 1 && b.wallet.wins == 0)
     check("pvp: applied once", run { d(a, "bFinish"); a.wallet.money == 36L })
+    d(a, "bLeave"); d(b, "bLeave")
+}
+
+fun bigHpTests(assetsDir: String) {
+    val dir = File(assetsDir)
+    val dex = PokedexLoader.loadDir(dir, true)
+    val shop = PokedexLoader.loadShop(File(dir, "items.json").readText(), File(dir, "evoreq.json").readText())
+    check("hp: normal curve unchanged", listOf(1, 10, 20, 100).map { BattleMath.maxHpForLevel(it) } == listOf(400, 500, 600, 1400))
+    check("hp: legendary curve 600/700/800/1600", listOf(1, 10, 20, 100).map { BattleMath.maxHpForLevel(it, true) } == listOf(600, 700, 800, 1600))
+    check("hp: classification", dex.bigHp(150) && dex.bigHp(151) && dex.bigHp(793) && dex.bigHp(806) && dex.bigHp(791) && !dex.bigHp(25) && !dex.bigHp(149))
+    val r = Roster()
+    val mewtwo = r.capture(dex, 150, 10).pokemon; val nihil = r.capture(dex, 793, 1).pokemon; val pika = r.capture(dex, 25, 10).pokemon
+    check("hp: Mewtwo L10 = 700, Nihilego L1 = 600, Pikachu L10 = 500", mewtwo.maxHp == 700 && mewtwo.hp == 700 && nihil.maxHp == 600 && pika.maxHp == 500)
+    mewtwo.gainExp(2_000_000_000, dex)
+    check("hp: legendary at L100 = 1600", mewtwo.level == 100 && mewtwo.maxHp == 1600 && mewtwo.hp == 1600)
+    val zard = r.capture(dex, 6, 50).pokemon
+    val mx = dex.forms.first { it.name == "charizard-mega-x" }.id
+    val base = zard.maxHp; zard.setHp(500)
+    zard.changeForm(mx)
+    check("hp: form adds 100 to max and current (500/$base -> 600/${base + 100})", zard.maxHp == base + 100 && zard.hp == 600)
+    zard.changeForm(0)
+    check("hp: reverting removes the bonus", zard.maxHp == base && zard.hp == 600)
+    val full = r.capture(dex, 6, 50).pokemon; full.changeForm(mx); full.changeForm(0)
+    check("hp: full HP stays full after revert", full.hp == full.maxHp)
+    val st = MemStore(); val a1 = Api(dex, st, 6, shop)
+    a1.call("capture", """{"id":150,"level":40}""")
+    a1.roster.base[0].let { it.changeForm(mx.let { dex.forms.first { f -> f.name == "mewtwo-mega-x" }.id }) }
+    a1.call("moneyAdjust", """{"amount":0}""")
+    val a2 = Api(dex, st, 6, shop); val m = a2.roster.base[0]
+    check("hp: legendary + form HP survive a restart (${m.hp}/${m.maxHp})", m.bigHp && m.maxHp == BattleMath.maxHpForLevel(40, true) + 100 && m.hp == m.maxHp)
+
+    // ---- free form change mid-battle, both phones
+    val a = Api(dex, MemStore(), 6, shop); val b = Api(dex, MemStore(), 6, shop)
+    fun d(api: Api, mth: String, args: String = "{}") = Json.parse(api.call(mth, args)).obj().let { check(it["ok"] == true) { "$mth: ${it["error"]}" }; it["data"] }
+    fun bad(api: Api, mth: String, args: String = "{}") = Json.parse(api.call(mth, args)).obj()["ok"] == false
+    d(a, "capture", """{"id":6,"level":50}""");  d(b, "capture", """{"id":3,"level":50}""")
+    a.wallet.add("mega-ring"); a.wallet.add("charizardite-x"); b.wallet.add("mega-ring"); b.wallet.add("venusaurite")
+    val port = d(a, "bHost", """{"name":"Ash"}""").obj()["port"].int()
+    d(b, "bJoin", """{"name":"Gary","ip":"127.0.0.1","port":$port}""")
+    fun poll(api: Api, f: (Map<String, Any?>) -> Boolean): Boolean { repeat(100) { if (f(d(api, "bState").obj())) return true; Thread.sleep(50) }; return false }
+    poll(a) { it["view"] != null }; poll(b) { it["view"] != null }
+    check("form: no option before leads are chosen", d(a, "bState").obj()["formOptions"].list().isEmpty())
+    d(a, "bLead", """{"idx":0}"""); d(b, "bLead", """{"idx":0}""")
+    check("form: option offered in pick phase", poll(a) { it["view"].obj()["phase"] == "pick" && it["formOptions"].list().any { o -> o.obj()["ok"] == true } })
+    val hp0 = d(a, "bState").obj()["view"].obj()["team"].list()[0].obj()["maxHp"].int()
+    val megaId = d(a, "bState").obj()["formOptions"].list().first { it.obj()["ok"] == true }.obj()["id"].int()
+    d(a, "bForm", """{"to":$megaId}""")
+    val va = d(a, "bState").obj()["view"].obj(); val me = va["team"].list()[0].obj()
+    check("form: host max/current HP +100, new form shown", me["maxHp"].int() == hp0 + 100 && me["hp"].int() == hp0 + 100 && me["id"].int() == megaId)
+    check("form: turn not used, can still pick", va["turn"].int() == 1 && va["picked"] == false && va["formUsed"] == true && d(a, "bState").obj()["formOptions"].list().isEmpty())
+    check("form: only once per battle", bad(a, "bForm", """{"to":$megaId}"""))
+    check("form: Mega Charizard X is part dragon", me["t"].list().map { it.toString() }.contains("dragon"))
+    // guest side
+    val vb = poll(b) { it["formOptions"].list().any { o -> o.obj()["ok"] == true } }
+    val bid = d(b, "bState").obj()["formOptions"].list().first { it.obj()["ok"] == true }.obj()["id"].int()
+    d(b, "bForm", """{"to":$bid}""")
+    check("form: guest change reaches both views", vb && poll(a) { it["view"].obj()["foeActive"].obj()["id"].int() == bid } && poll(b) { it["view"].obj()["formUsed"] == true })
+    check("form: log mentions it", d(a, "bState").obj()["view"].obj()["log"].list().any { it.toString().contains("became") })
+    // finish the fight, battle form wears off and HP is sane
+    var g = 0
+    while (!poll(a) { it["view"].obj()["over"] == true } && g++ < 30) {
+        val av = d(a, "bState").obj()["view"].obj(); val bv = d(b, "bState").obj()["view"].obj()
+        if (av["picked"] == false) d(a, "bAct", """{"kind":"attack","n":6}""")
+        if (bv["picked"] == false) d(b, "bAct", """{"kind":"attack","n":6}""")
+    }
+    poll(a) { it["view"].obj()["over"] == true }; poll(b) { it["view"].obj()["over"] == true }
+    d(a, "bFinish"); d(b, "bFinish")
+    check("form: roster HP never above normal max after the battle", a.roster.base[0].form == 0 && a.roster.base[0].hp <= a.roster.base[0].maxHp && b.roster.base[0].hp <= b.roster.base[0].maxHp)
     d(a, "bLeave"); d(b, "bLeave")
 }
