@@ -789,7 +789,7 @@ async function minePokemon(uid) {
 }
 
 /* ---------------- battle calculator ---------------- */
-const bs = { timer: null, last: '', pick: null, lead: null, finished: null, finishing: false, returnTo: null, enc: false, cap: null, quest: false };
+const bs = { timer: null, last: '', pick: null, lead: null, finished: null, finishing: false, returnTo: null, enc: false, cap: null, quest: false, menu: 'main', scene: null };
 const lsGet = (k, d) => { try { return localStorage.getItem(k) ?? d; } catch (e) { return d; } };
 const lsSet = (k, v) => { try { localStorage.setItem(k, v); } catch (e) { /* ignore */ } };
 const STAGE = { atk: 'ATK', def: 'DEF', spd: 'SPD' };
@@ -801,7 +801,7 @@ async function battle() {
 }
 
 function battleLobby() {
-  bs.returnTo = null; bs.enc = false;
+  bs.returnTo = null; bs.enc = false; bs.menu = 'main'; bs.scene = null;
   clearInterval(bs.timer); bs.last = ''; bs.pick = null; bs.lead = null; bs.finished = null; bs.finishing = false;
   app.innerHTML = `
     <div class="topbar"><button class="icon-btn" id="back" aria-label="Back">←</button></div>
@@ -925,41 +925,72 @@ function drawArena(st, v) {
   } else if (waitingPick && st.wild) {
     const w = st.wild.team[st.wild.active];
     actions = `<div class="lbl">Now pick ${esc(w.n)}'s move (${bs.quest ? esc(v.foeName) : 'wild'})</div><div class="mgrid">${w.slots.map(s => {
-      const m = s.move; return `<button class="mbtn" data-wslot="${s.slot}" ${m ? `style="${tstyle(m.t)}"` : ''}><span class="sn">${s.slot}</span><span class="mname">${s.slot === 1 ? 'Nil' : m ? esc(m.n) : 'Empty'}</span><span class="mval">${m && m.c === 'status' ? 0 : s.value}</span><span class="mmeta">${m ? (m.c === 'status' ? 'status · no damage' : esc(m.c)) : 'attack 0'}</span></button>`; }).join('')}</div>`;
+      const m = s.move; return `<button class="mbtn" data-wslot="${s.slot}" ${m ? `style="${tstyle(m.t)}"` : ''}><span class="sn">${s.slot}</span><span class="mname">${s.slot === 1 ? 'Nil' : m ? esc(m.n) : 'Empty'}</span><span class="mval">${m && m.c === 'status' ? 0 : s.value}</span><span class="mmeta">${m ? (m.c === 'status' ? 'status · no damage' : esc(m.c)) : 'attack 0'}</span></button>`; }).join('')}</div>
+    ${st.wild.team.length > 1 ? `<div class="lbl">Or tap to switch ${esc(v.foeName)}'s Pokémon <small class="muted">(uses their turn)</small></div>
+    <div class="swrow">${st.wild.team.filter(p => p.idx !== st.wild.active && !p.fainted).map(p => `<button class="sw" data-wsw="${p.idx}" style="${tstyle(p.t[0])}">${img(S.still(p.id), '', p.n)}<b>${esc(p.n)}</b><small>Lv ${p.lv} · ${p.hp}/${p.maxHp}</small></button>`).join('') || '<span class="muted">No other Pokémon left.</span>'}</div>` : ''}`;
   } else if (waitingPick) {
     actions = `<p class="wait">Move locked in. Waiting for ${esc(v.foeName)}…</p>`;
   } else {
-    actions = `${st.formOptions && st.formOptions.length ? '<button class="btn formbtn" id="bform">⚡ Mega / Form change <small>(free · once per battle)</small></button>' : ''}<div class="lbl">Choose your move</div><div class="mgrid">${me.slots.map(s => {
+    const grid = me.slots.map(s => {
       const m = s.move, mult = m && m.mult != null ? m.mult : null;
       const cls = mult === 0 ? 'imm' : mult > 1 ? 'sup' : mult != null && mult < 1 ? 'res' : '';
       return `<button class="mbtn ${bs.pick === s.slot ? 'sel' : ''}" data-slot="${s.slot}" ${m ? `style="${tstyle(m.t)}"` : ''}>
         <span class="sn">${s.slot}</span><span class="mname">${s.slot === 1 ? 'Nil' : m ? esc(m.n) : 'Empty'}</span>
         <span class="mval">${m && m.c === 'status' ? 0 : s.value}</span>
         ${m ? `<span class="mmeta">${m.c === 'status' ? 'status · no damage' : esc(m.c)}${mult != null && mult !== 1 ? ` <em class="${cls}">×${fmt(mult)}</em>` : ''}</span>` : '<span class="mmeta">attack 0</span>'}</button>`;
-    }).join('')}</div>
-    <button class="btn primary lock" id="lock" ${bs.pick ? '' : 'disabled'}>${bs.pick ? `Lock in slot ${bs.pick}` : 'Pick a slot'}</button>
-    <div class="lbl">Or switch Pokémon <small class="muted">(uses your turn — the foe hits the one that comes in)</small></div>
-    <div class="swrow">${v.team.filter(p => p.idx !== v.active && !p.fainted).map(p => `<button class="sw" data-sw="${p.idx}" style="${tstyle(p.t[0])}">${img(S.still(p.id), '', p.n)}<b>${esc(p.n)}</b><small>${p.hp}/${p.maxHp}</small></button>`).join('') || '<span class="muted">No other Pokémon can battle.</span>'}</div>`;
+    }).join('');
+    if (bs.menu === 'fight') {
+      actions = `<div class="mgrid">${grid}</div>
+      <button class="btn primary lock" id="lock" ${bs.pick ? '' : 'disabled'}>${bs.pick ? `Lock in slot ${bs.pick}` : 'Pick a slot'}</button>
+      <button class="btn lock" id="mback">◀ Back</button>`;
+    } else if (bs.menu === 'mons') {
+      actions = `<div class="lbl">Switch Pokémon <small class="muted">(uses your turn — the foe hits the one that comes in)</small></div>
+      <div class="swrow">${v.team.filter(p => p.idx !== v.active && !p.fainted).map(p => `<button class="sw" data-sw="${p.idx}" style="${tstyle(p.t[0])}">${img(S.still(p.id), '', p.n)}<b>${esc(p.n)}</b><small>${p.hp}/${p.maxHp}</small></button>`).join('') || '<span class="muted">No other Pokémon can battle.</span>'}</div>
+      <button class="btn lock" id="mback">◀ Back</button>`;
+    } else {
+      actions = st.formOptions && st.formOptions.length ? '<button class="btn formbtn" id="bform">⚡ Mega / Form change <small>(free · once per battle)</small></button>' : '';
+    }
   }
+
+  const SCENES = ['grass', 'forest', 'beach', 'cave'];
+  if (v.turn <= 1 && !v.detail) bs.scene = null;
+  const scene = bs.scene || (bs.scene = SCENES[(foe.id * 7 + v.team.length) % 4]);
+  const inMenu = !v.over && !v.mustReplace && !v.waitingReplace && !waitingPick && !lost;
+  const msg = v.over ? (v.result === 'win' ? `${esc(foe.n)} fainted! You win!` : v.result === 'loss' ? 'You lost the battle…' : 'It was a draw.')
+    : v.mustReplace ? `${esc(me.n)} fainted! Send out the next Pokémon.`
+    : v.waitingReplace ? `Waiting for ${esc(v.foeName)} to send out a Pokémon…`
+    : waitingPick ? (st.wild ? `Pick ${esc(st.wild.team[st.wild.active].n)}'s move.` : `Move locked in. Waiting for ${esc(v.foeName)}…`)
+    : bs.menu === 'fight' ? 'Choose a move.' : bs.menu === 'mons' ? 'Choose a Pokémon.'
+    : v.turn <= 1 && !d ? `${esc(v.foeName === 'Wild' || bs.enc ? 'Wild ' + foe.n : v.foeName + ' sent out ' + foe.n)}!<br>What will ${esc(me.n)} do?` : `What will ${esc(me.n)} do?`;
+  const menu = inMenu && (!bs.menu || bs.menu === 'main') ? `<div class="fmenu"><button data-m="fight">FIGHT</button><button data-m="bag">BAG</button><button data-m="mons">POKéMON</button><button data-m="run">RUN</button></div>` : '';
+  const box = (p, own) => `<div class="ibox ${own ? 'own' : 'foe'}"><div class="r1"><b>${esc(p.n)}</b><span>Lv${p.lv}</span></div>
+    <div class="r2"><span class="hpl">HP</span>${hpBar(p.hp, p.maxHp, true)}</div>${own ? `<div class="hpn">${p.hp}/ ${p.maxHp}</div>` : ''}
+    <div class="stgs">${statusBadges(p)}${stageBadges(p)}</div></div>`;
 
   app.innerHTML = `
     <div class="topbar"><button class="icon-btn" id="leave" aria-label="Leave">←</button><span style="flex:1;text-align:center;font-weight:700">Turn ${v.turn}</span><span class="foeleft">${esc(v.foeName)}: ${v.foeLeft}/${v.foeTeam} left</span></div>
     ${lost ? `<div class="banner">Connection lost. <button class="mini" id="leave3">Leave</button></div>` : ''}
     ${st.error && !lost ? `<div class="banner">${esc(st.error)}</div>` : ''}
-    <div class="arena">
-      <div class="fgt foe" style="${tstyle(foe.t[0])}">
-        <div class="fi"><b>${esc(foe.n)}</b><span class="lvl">Lv ${foe.lv}</span>${hpBar(foe.hp, foe.maxHp, true)}<small>${foe.hp}/${foe.maxHp}</small><div class="stgs">${statusBadges(foe)}${stageBadges(foe)}</div></div>
-        ${img(S.front(foe.id), 'spr', foe.n).replace('loading="lazy"', '')}
-      </div>
-      <div class="fgt me" style="${tstyle(me.t[0])}">
-        ${img(S.back(me.id), 'spr', me.n).replace('loading="lazy"', '')}
-        <div class="fi"><b>${esc(me.n)}</b><span class="lvl">Lv ${me.lv}</span>${hpBar(me.hp, me.maxHp, true)}<small>${me.hp}/${me.maxHp}</small><div class="stgs">${statusBadges(me)}${stageBadges(me)}</div></div>
-      </div>
+    <div class="scene ${scene}">
+      <div class="bgfx"></div>
+      ${box(foe, false)}
+      <div class="spot foe"><i class="plat"></i>${img(S.front(foe.id), 'spr', foe.n).replace('loading="lazy"', '')}</div>
+      <div class="spot me"><i class="plat"></i>${img(S.back(me.id), 'spr', me.n).replace('loading="lazy"', '')}</div>
+      ${box(me, true)}
     </div>
-    ${logHTML}
-    <div class="bactions">${actions}</div>`;
+    <div class="fpanel"><div class="fmsg">${msg}</div>${menu}</div>
+    <div class="bactions">${actions}</div>
+    ${logHTML}`;
 
-  $('#leave').onclick = () => (v.over || lost ? battleLeave() : openSheet(`<h2>Leave the battle?</h2><p class="muted">The battle ends for both players and nothing is saved.</p><div class="btn-row"><button class="btn" id="stay">Stay</button><button class="btn danger" id="go">Leave</button></div>`, sh => { $('#stay', sh).onclick = () => closeSheet(); $('#go', sh).onclick = () => { closeSheet(); battleLeave(); }; }));
+  const askLeave = () => (v.over || lost ? battleLeave() : openSheet(`<h2>Leave the battle?</h2><p class="muted">The battle ends for both players and nothing is saved.</p><div class="btn-row"><button class="btn" id="stay">Stay</button><button class="btn danger" id="go">Leave</button></div>`, sh => { $('#stay', sh).onclick = () => closeSheet(); $('#go', sh).onclick = () => { closeSheet(); battleLeave(); }; }));
+  $('#leave').onclick = askLeave;
+  $$('[data-m]').forEach(b => b.onclick = () => {
+    const m = b.dataset.m;
+    if (m === 'run') return askLeave();
+    if (m === 'bag') return toast("Bag items can't be used in battle yet");
+    bs.menu = m; bs.pick = null; battleDraw(st);
+  });
+  $('#mback')?.addEventListener('click', () => { bs.menu = 'main'; bs.pick = null; battleDraw(st); });
   $('#leave3')?.addEventListener('click', battleLeave);
   $('#bform')?.addEventListener('click', () => openSheet(`
     <h2>Change form</h2>
@@ -977,16 +1008,17 @@ function drawArena(st, v) {
   $('#done')?.addEventListener('click', battleLeave);
   $('#leavewild')?.addEventListener('click', async () => { try { await rpc('encEnd'); } catch (e) { /* nothing open */ } bs.returnTo = '#/'; battleLeave(); toast('You left without capturing'); });
   $('#capwild')?.addEventListener('click', async () => { try { const r = await rpc('encCapture'); bs.cap = r.name; toast(`${r.name} (Lv ${r.level}) captured${r.toTeam ? ' and added to your team' : ' and sent to your base'}`); bs.last = ''; } catch (e) { toast(e.message); } });
+  $$('[data-wsw]').forEach(b => b.onclick = async () => { try { await rpc('bActWild', { kind: 'switch', n: +b.dataset.wsw }); } catch (e) { toast(e.message); } });
   $$('[data-wslot]').forEach(b => b.onclick = async () => { try { await rpc('bActWild', { kind: 'attack', n: +b.dataset.wslot }); } catch (e) { toast(e.message); } });
   $$('.mbtn[data-slot]').forEach(b => b.onclick = () => { bs.pick = +b.dataset.slot; battleDraw(st); });
   $('#lock')?.addEventListener('click', async () => {
     const n = bs.pick; if (!n) return;
-    try { await rpc('bAct', { kind: 'attack', n }); bs.pick = null; } catch (e) { toast(e.message); }
+    try { await rpc('bAct', { kind: 'attack', n }); bs.pick = null; bs.menu = 'main'; } catch (e) { toast(e.message); }
   });
   $$('.sw').forEach(b => b.onclick = () => {
     const p = v.team[+b.dataset.sw];
     openSheet(`<h2>Switch to ${esc(p.n)}?</h2><p class="muted">Switching uses your turn. ${esc(foe.n)} attacks ${esc(p.n)} with nothing to clash against.</p><div class="btn-row"><button class="btn" id="no">Cancel</button><button class="btn primary" id="yes">Switch</button></div>`,
-      sh => { $('#no', sh).onclick = () => closeSheet(); $('#yes', sh).onclick = async () => { try { await rpc('bAct', { kind: 'switch', n: p.idx }); bs.pick = null; closeSheet(); } catch (e) { toast(e.message); } }; });
+      sh => { $('#no', sh).onclick = () => closeSheet(); $('#yes', sh).onclick = async () => { try { await rpc('bAct', { kind: 'switch', n: p.idx }); bs.pick = null; bs.menu = 'main'; closeSheet(); } catch (e) { toast(e.message); } }; });
   });
   if (v.mustReplace) $$('.bcard').forEach(b => b.onclick = async () => { try { await rpc('bAct', { kind: 'switch', n: +b.dataset.idx }); } catch (e) { toast(e.message); } });
 }

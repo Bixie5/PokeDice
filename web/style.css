@@ -396,3 +396,33 @@ input[type=range] { width: 100%; accent-color: var(--accent); }
 .tl { display: flex; flex-direction: column; align-items: center; text-align: center; padding: 6px 4px; border-radius: 12px; background: var(--tb, var(--surface)); color: #1f2d4a; font-size: 12px; }
 .tl img { width: 52px; height: 52px; object-fit: contain; }
 .questline { text-align: center; font-weight: 700; margin: 8px 0; }
+
+/* ---------- FireRed-style battle scene ---------- */
+.scene { position: relative; margin: 4px 10px 0; aspect-ratio: 10 / 9; max-height: 440px; width: calc(100% - 20px); border: 4px solid #303848; border-radius: 10px; overflow: hidden; background: #9fd36a; }
+.scene .bgfx { position: absolute; inset: 0; }
+.scene.grass .bgfx { background: linear-gradient(#bfe6ff 0 30%, #8fcf5e 30% 100%), repeating-linear-gradient(0deg, transparent 0 18px, rgba(0,0,0,.06) 18px 36px); background-blend-mode: normal, multiply; }
+.scene.forest .bgfx { background: linear-gradient(#2f6b3b 0 34%, #5aa24a 34% 100%), repeating-linear-gradient(0deg, transparent 0 18px, rgba(0,0,0,.08) 18px 36px); background-blend-mode: normal, multiply; }
+.scene.beach .bgfx { background: linear-gradient(#8fd3f4 0 22%, #4db3d6 22% 40%, #f1dfa6 40% 100%), repeating-linear-gradient(0deg, transparent 0 18px, rgba(0,0,0,.05) 18px 36px); background-blend-mode: normal, multiply; }
+.scene.cave .bgfx { background: linear-gradient(#5b5266 0 30%, #8a7f7a 30% 100%), repeating-linear-gradient(0deg, transparent 0 18px, rgba(0,0,0,.1) 18px 36px); background-blend-mode: normal, multiply; }
+.spot { position: absolute; display: flex; align-items: flex-end; justify-content: center; }
+.spot .plat { position: absolute; left: 0; right: 0; bottom: 0; height: 22%; border-radius: 50%; background: radial-gradient(#b6e17f, #7fb653); border: 3px solid rgba(40,70,30,.45); }
+.scene.cave .plat { background: radial-gradient(#b3a8a0, #7d726d); } .scene.beach .plat { background: radial-gradient(#f7e9b8, #dcc588); }
+.spot .spr { position: relative; width: 78%; height: 86%; margin-bottom: 8%; object-fit: contain; object-position: bottom; image-rendering: pixelated; }
+.spot.foe { right: 4%; top: 17%; width: 42%; aspect-ratio: 1; }
+.spot.me { left: 2%; bottom: 6%; width: 44%; aspect-ratio: 1; }
+.ibox { position: absolute; background: #f8f0d0; border: 3px solid #4a4a58; outline: 2px solid #d9a35a; border-radius: 8px; padding: 4px 8px 5px; color: #303040; font-weight: 700; z-index: 2; }
+.ibox.foe { left: 3%; top: 4%; width: 50%; }
+.ibox.own { right: 3%; bottom: 4%; width: 48%; }
+.ibox .r1 { display: flex; justify-content: space-between; align-items: baseline; font-size: 14px; text-transform: uppercase; }
+.ibox .r1 span { font-size: 12px; }
+.ibox .r2 { display: flex; align-items: center; gap: 6px; }
+.ibox .hpl { font-size: 10px; color: #d8803a; font-weight: 800; }
+.ibox .bar { flex: 1; background: #586068; border: 2px solid #586068; border-radius: 6px; height: 9px; }
+.ibox .hpn { text-align: right; font-size: 13px; }
+.ibox .stgs { margin-top: 2px; }
+.fpanel { display: flex; margin: 0 10px; width: calc(100% - 20px); min-height: 84px; background: #4a5a8a; border: 4px solid #303848; border-top: 0; border-radius: 0 0 10px 10px; }
+.fmsg { flex: 1; margin: 6px; padding: 8px 12px; background: #2c3f7a; border: 3px solid #e0c890; border-radius: 6px; color: #fff; font-weight: 700; font-size: 15px; line-height: 1.35; display: flex; align-items: center; }
+.fmenu { flex: none; width: 52%; margin: 6px 6px 6px 0; display: grid; grid-template-columns: 1fr 1fr; background: #fff; border: 3px solid #4f9a5a; border-radius: 6px; padding: 4px; }
+.fmenu button { background: none; color: #303040; font-weight: 800; font-size: 13px; text-align: left; padding: 6px 4px 6px 16px; position: relative; letter-spacing: .3px; }
+.fmenu button:active::before, .fmenu button:hover::before { content: '▶'; position: absolute; left: 2px; font-size: 11px; }
+.formbtn { width: 100%; margin-top: 10px; }
