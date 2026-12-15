@@ -119,7 +119,8 @@ async function route() {
   try {
     let m;
     if (h.startsWith('#/shop')) await shopScreen();
-    else if (h.startsWith('#/quest')) await questScreen();
+    else if (h.startsWith('#/quest/')) await questRegionScreen(h.split('/')[2]);
+    else if (h.startsWith('#/quest')) await questHome();
     else if (h.startsWith('#/random')) await randomPicker();
     else if (h.startsWith('#/battle')) await battle();
     else if ((m = h.match(/^#\/mine\/([\w-]+)/))) await minePokemon(m[1]);
@@ -788,7 +789,7 @@ async function minePokemon(uid) {
 }
 
 /* ---------------- battle calculator ---------------- */
-const bs = { timer: null, last: '', pick: null, lead: null, finished: null, finishing: false, returnTo: null, enc: false, cap: null };
+const bs = { timer: null, last: '', pick: null, lead: null, finished: null, finishing: false, returnTo: null, enc: false, cap: null, quest: false };
 const lsGet = (k, d) => { try { return localStorage.getItem(k) ?? d; } catch (e) { return d; } };
 const lsSet = (k, v) => { try { localStorage.setItem(k, v); } catch (e) { /* ignore */ } };
 const STAGE = { atk: 'ATK', def: 'DEF', spd: 'SPD' };
@@ -848,7 +849,7 @@ function battleRun() {
 async function battleLeave() {
   clearInterval(bs.timer);
   try { await rpc('bLeave'); } catch (e) { /* already closed */ }
-  const to = bs.returnTo || '#/'; bs.returnTo = null; bs.enc = false; bs.cap = null;
+  const to = bs.returnTo || '#/'; bs.returnTo = null; bs.enc = false; bs.cap = null; bs.quest = false;
   if (location.hash === to) route(); else location.hash = to;
 }
 
@@ -907,11 +908,12 @@ function drawArena(st, v) {
   let actions = '';
   if (v.over) {
     actions = `<div class="result ${v.result}"><b>${v.result === 'win' ? 'You win!' : v.result === 'loss' ? 'You lost' : 'Draw'}</b>
+      ${bs.finished && bs.finished.quest ? `<p class="questline">${bs.finished.quest.win ? (bs.finished.quest.first ? `🏅 ${esc(bs.finished.quest.badge)} earned!${bs.finished.quest.regionDone ? ' 🏆 Region cleared!' : ''}` : 'Rematch won.') : `${esc(bs.finished.quest.name)} wins this time.`}</p>` : ''}
       ${bs.finished && bs.finished.money ? `<p class="moneyline ${bs.finished.money < 0 ? 'neg' : ''}">${bs.finished.money > 0 ? 'You received' : 'You paid'} ${yen(Math.abs(bs.finished.money))} · balance ${yen(bs.finished.balance)}</p>` : ''}
       ${bs.finished ? `<div class="xp">${bs.finished.results.map(r => `<div class="xprow"><span>${esc(r.n)}</span><span>${r.exp ? '+' + r.exp + ' EXP' : '—'}${r.levelsGained ? ` · <b>Lv ${r.lv}!</b>` : ''}${r.newMoves.length ? ' · learned ' + r.newMoves.map(m => esc(m.n)).join(', ') : ''}</span><span class="muted">${r.hp}/${r.maxHp} HP</span></div>`).join('') || '<p class="muted">Results were already saved.</p>'}</div>` : '<p class="muted">Saving results…</p>'}
       ${bs.enc && v.result === 'win' ? `<button class="btn primary" id="capwild" style="width:100%;margin-top:12px" ${bs.cap ? 'disabled' : ''}>${bs.cap ? 'Captured ' + esc(bs.cap) + '!' : 'Capture ' + esc(foe.n)}</button>` : ''}
       ${bs.enc && v.result === 'win' && !bs.cap ? '<button class="btn" id="leavewild" style="width:100%;margin-top:12px">Leave without capturing</button>' : ''}
-      <button class="btn ${bs.enc && v.result === 'win' && !bs.cap ? '' : 'primary'}" id="done" style="width:100%;margin-top:12px">${bs.enc ? (v.result === 'win' && !bs.cap ? 'Back to the list' : 'Back to the list') : 'Done'}</button></div>`;
+      <button class="btn ${bs.enc && v.result === 'win' && !bs.cap ? '' : 'primary'}" id="done" style="width:100%;margin-top:12px">${bs.enc ? 'Back to the list' : bs.quest ? 'Back to the region' : 'Done'}</button></div>`;
     if (!bs.finished && !bs.finishing) {
       bs.finishing = true;
       rpc('bFinish').then(r => { bs.finished = r; }).catch(e => { bs.finished = { results: [] }; toast(e.message); });
@@ -921,8 +923,8 @@ function drawArena(st, v) {
   } else if (v.waitingReplace) {
     actions = `<p class="wait">Waiting for ${esc(v.foeName)} to send out a Pokémon…</p>`;
   } else if (waitingPick && st.wild) {
-    const w = st.wild.team[0];
-    actions = `<div class="lbl">Now pick ${esc(w.n)}'s move (wild)</div><div class="mgrid">${w.slots.map(s => {
+    const w = st.wild.team[st.wild.active];
+    actions = `<div class="lbl">Now pick ${esc(w.n)}'s move (${bs.quest ? esc(v.foeName) : 'wild'})</div><div class="mgrid">${w.slots.map(s => {
       const m = s.move; return `<button class="mbtn" data-wslot="${s.slot}" ${m ? `style="${tstyle(m.t)}"` : ''}><span class="sn">${s.slot}</span><span class="mname">${s.slot === 1 ? 'Nil' : m ? esc(m.n) : 'Empty'}</span><span class="mval">${m && m.c === 'status' ? 0 : s.value}</span><span class="mmeta">${m ? (m.c === 'status' ? 'status · no damage' : esc(m.c)) : 'attack 0'}</span></button>`; }).join('')}</div>`;
   } else if (waitingPick) {
     actions = `<p class="wait">Move locked in. Waiting for ${esc(v.foeName)}…</p>`;

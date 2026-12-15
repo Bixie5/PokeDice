@@ -13,6 +13,7 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import pokedice.data.Api
 import pokedice.data.PokedexLoader
+import pokedice.data.QuestData
 import pokedice.data.Shop
 import java.io.File
 
@@ -48,7 +49,7 @@ class MainActivity : Activity() {
                 tmp.writeText(text)
                 if (!tmp.renameTo(rosterFile)) { rosterFile.writeText(text); tmp.delete() }
             }
-        }, 6, shop)
+        }, 6, shop, runCatching { PokedexLoader.loadQuest(read("quest.json")) }.getOrDefault(QuestData.EMPTY))
 
         setupEdgeToEdge()
 

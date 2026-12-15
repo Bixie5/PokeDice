@@ -108,12 +108,15 @@ class BattleLink(private val dex: Pokedex, private val dice: Dice = RandomDice()
 
     /** The wild Pokemon is controlled by this phone: with [auto] it rolls a d6 for its move slot each turn,
      *  otherwise someone picks its move through [actWild]. */
-    fun solo(name: String, mine: List<Map<String, Any?>>, wild: Map<String, Any?>, auto: Boolean) = synchronized(lock) {
+    fun solo(name: String, mine: List<Map<String, Any?>>, wild: Map<String, Any?>, auto: Boolean) = solo(name, mine, "Wild", listOf(wild), auto)
+
+    /** Same, against a whole NPC team (Gym Leader, Elite Four, Champion): it leads with the first Pokemon and sends out the next ones itself. */
+    fun solo(name: String, mine: List<Map<String, Any?>>, foeName: String, foe: List<Map<String, Any?>>, auto: Boolean) = synchronized(lock) {
         close()
         val s = BattleSession(dex, dice)
-        s.start(name, mine.map { CaughtPokemon.fromJson(it) }, "Wild", listOf(CaughtPokemon.fromJson(wild)))
+        s.start(name, mine.map { CaughtPokemon.fromJson(it) }, foeName, foe.map { CaughtPokemon.fromJson(it) })
         s.chooseLead(1, 0)
-        session = s; role = Role.SOLO; myName = name; peerName = "Wild"; soloAuto = auto; connected = true
+        session = s; role = Role.SOLO; myName = name; peerName = foeName; soloAuto = auto; connected = true
     }
 
     fun actWild(kind: String, n: Int) = synchronized(lock) {
@@ -123,6 +126,10 @@ class BattleLink(private val dex: Pokedex, private val dice: Dice = RandomDice()
 
     private fun autoWild() {
         val s = session ?: return
+        if (s.phase == BattleSession.Phase.REPLACE && s.view(1)["mustReplace"] == true && s.view(1)["picked"] == false) {
+            val next = s.fighters(1).indexOfFirst { !it.c.fainted }
+            if (next >= 0) s.choose(1, BattleSession.Action.Switch(next))
+        }
         if (soloAuto && s.phase == BattleSession.Phase.PICK && s.view(1)["picked"] == false) s.choose(1, BattleSession.Action.Attack(dice.roll(6)))
     }
 

@@ -9,7 +9,7 @@ import pokedice.core.*
  *
  * Every reply is {"ok":true,"data":...} or {"ok":false,"error":"..."}.
  */
-class Api(private val dex: Pokedex, private val store: Store, teamSize: Int = 6, private val shop: Shop = Shop.EMPTY) {
+class Api(private val dex: Pokedex, private val store: Store, teamSize: Int = 6, private val shop: Shop = Shop.EMPTY, private val quest: QuestData = QuestData.EMPTY) {
 
     /** Where the roster is saved (a file on the phone). */
     interface Store {
@@ -26,6 +26,10 @@ class Api(private val dex: Pokedex, private val store: Store, teamSize: Int = 6,
     val wallet: Wallet = loaded?.let { text -> runCatching { Wallet.fromJson(Json.parse(text).obj()["wallet"]?.obj()) }.getOrNull() } ?: Wallet()
 
     init { roster.base.forEach { it.setBigHp(dex.bigHp(it.speciesId)) } }
+    val questLog: QuestLog = loaded?.let { text -> runCatching { QuestLog.fromJson(Json.parse(text).obj()["quest"]) }.getOrNull() } ?: QuestLog()
+    /** The Gym/Elite Four/Champion fight in progress, if any. */
+    private class QuestRun(val region: String, val trainer: String, val level: Int, val size: Int)
+    private var questRun: QuestRun? = null
 
     val link = BattleLink(dex)
     private var outcomeApplied = false
@@ -66,11 +70,15 @@ class Api(private val dex: Pokedex, private val store: Store, teamSize: Int = 6,
         "addExp" -> addExp(a)
         "bHost" -> { checkTeam(); outcomeApplied = false; val port = link.host(playerName(a)) { roster.team.map { it.toJson() } }; mapOf("port" to port, "ips" to BattleLink.localAddresses()) }
         "bJoin" -> { checkTeam(); outcomeApplied = false; link.join(playerName(a), a["ip"].str(), a["port"].intOrNull() ?: BattleLink.PORT, roster.team.map { it.toJson() }); true }
-        "bState" -> link.state().let { st -> st + mapOf("applied" to outcomeApplied, "formOptions" to battleFormOptions(st)) }
+        "bState" -> link.state().let { st -> st + mapOf("applied" to outcomeApplied, "formOptions" to battleFormOptions(st),
+            "quest" to questRun?.let { q -> mapOf("region" to q.region, "trainer" to q.trainer) }) }
         "bForm" -> battleForm(a)
         "bLead" -> { link.lead(a["idx"].int()); true }
         "bAct" -> { link.act(a["kind"].str(), a["n"].int()); true }
-        "bLeave" -> { link.close(); true }
+        "bLeave" -> { link.close(); questRun = null; true }
+        "questRegions" -> questRegions()
+        "questRegion" -> questRegionView(a["id"].str())
+        "questFight" -> questFight(a)
         "bActWild" -> { link.actWild(a["kind"].str(), a["n"].int()); true }
         "roll" -> dice.roll(a["sides"].int().coerceIn(2, 100))
         "encBases" -> encBases(a["q"] as String? ?: "")
@@ -103,6 +111,7 @@ class Api(private val dex: Pokedex, private val store: Store, teamSize: Int = 6,
         val m = LinkedHashMap(Json.parse(roster.toJson()).obj())
         enc?.let { m["encounter"] = it.toJson() }
         m["wallet"] = wallet.toJson()
+        m["quest"] = questLog.toJson()
         store.save(Json.write(m))
     }
 
@@ -658,7 +667,7 @@ class Api(private val dex: Pokedex, private val store: Store, teamSize: Int = 6,
         checkTeam()
         val cur = e.current!!
         val wild = Roster(6).capture(dex, cur.speciesId, cur.level).pokemon
-        outcomeApplied = false
+        outcomeApplied = false; questRun = null
         link.solo(playerName(a), roster.team.map { it.toJson() }, wild.toJson(), a["auto"] == true)
         return true
     }
@@ -698,6 +707,27 @@ class Api(private val dex: Pokedex, private val store: Store, teamSize: Int = 6,
         }
         val view = st["view"].obj()
         var money = 0L
+        var questResult: Map<String, Any?>? = null
+        val qr = questRun
+        if (st["role"] == "solo" && qr != null) {
+            val found = quest.region(qr.region)?.ladder?.firstOrNull { it.second.id == qr.trainer }
+            if (found != null) {
+                val (tier, tr) = found
+                val res = view["result"]
+                val first = !questLog.has(qr.region, tr.id)
+                when (res) {
+                    "win" -> {
+                        money = Economy.reward(tier.base, qr.level, qr.size, !first)
+                        questLog.done += questLog.key(qr.region, tr.id)
+                    }
+                    "loss" -> money = -Economy.penalty(qr.level, qr.size)
+                }
+                wallet.money += money
+                questResult = mapOf("win" to (res == "win"), "name" to tr.name, "badge" to tr.badge, "first" to (first && res == "win"),
+                    "repeat" to (!first), "kind" to tier.kind, "region" to qr.region, "regionDone" to regionDone(qr.region))
+            }
+            questRun = null
+        }
         if (st["role"] != "solo") {
             money = (view["money"] as Number?)?.toLong() ?: 0L
             wallet.money += money
@@ -706,9 +736,101 @@ class Api(private val dex: Pokedex, private val store: Store, teamSize: Int = 6,
         if (view["result"] == "win") wallet.wins++
         // Mega Evolution and Primal Reversion only last for the battle.
         roster.base.forEach { if (it.form != 0 && dex.species(it.form)?.formKind in setOf("mega", "primal", "gmax")) it.changeForm(0) }
-        if (st["role"] == "solo") enc?.let { e -> if (e.phase == Encounter.Phase.CHOSEN) e.fought(st["view"].obj()["result"] == "win") }
+        if (st["role"] == "solo" && qr == null) enc?.let { e -> if (e.phase == Encounter.Phase.CHOSEN) e.fought(st["view"].obj()["result"] == "win") }
         outcomeApplied = true; save()
-        return mapOf("applied" to true, "results" to results, "money" to money, "balance" to wallet.money, "wins" to wallet.wins)
+        return mapOf("applied" to true, "results" to results, "money" to money, "balance" to wallet.money, "wins" to wallet.wins, "quest" to questResult)
+    }
+
+    // ---------------------------------------------------------------- quest: regions, gyms, Elite Four, champions
+
+    private fun regionDone(id: String): Boolean = quest.region(id)?.ladder?.all { questLog.has(id, it.second.id) } == true
+
+    private fun questRegions(): Any = mapOf("regions" to quest.regions.map { r ->
+        val lad = r.ladder
+        val gyms = r.tiers.firstOrNull { it.kind == "gym" }?.trainers.orEmpty()
+        mapOf("id" to r.id, "name" to r.name, "games" to r.games, "total" to lad.size, "done" to lad.count { questLog.has(r.id, it.second.id) },
+            "badges" to gyms.count { questLog.has(r.id, it.id) }, "gyms" to gyms.size, "champion" to regionDone(r.id),
+            "img" to lad.last().second.img, "icon" to (lad.last().second.team.firstOrNull() ?: 0))
+    })
+
+    /** The level and lineup the trainer [step] (0-based position on the region ladder) brings. */
+    private fun questLineup(r: QuestRegion, step: Int, tier: QuestTier, tr: QuestTrainer): List<Pair<Int, Int>> {
+        val base = Quest.trainerLevel(r.order, step, tier.kind)
+        return tr.team.zip(Quest.levels(base, tr.team.size)).map { (id, lv) -> fitSpecies(id, lv) to lv }
+    }
+
+    /** Evolves a lineup member by level so that e.g. a Lv 40 trainer doesn't field an unevolved Geodude. */
+    private fun fitSpecies(id: Int, level: Int): Int {
+        var cur = id
+        repeat(2) {
+            val s = dex.species(cur) ?: return cur
+            val next = shop.edges.firstOrNull { e ->
+                val t = dex.species(e.to)
+                e.item == null && e.cond == null && e.level != null && level >= e.level && t != null &&
+                    (e.from == cur || (e.from == null && !s.isForm && (if (t.isForm) dex.species(t.speciesId) else t)?.evolvesFromId == cur))
+            }
+            cur = next?.to ?: return cur
+        }
+        return cur
+    }
+
+    private fun trainerView(r: QuestRegion, tier: QuestTier, tr: QuestTrainer, myLv: Int): Map<String, Any?> {
+        val lad = r.ladder
+        val step = lad.indexOfFirst { it.second.id == tr.id }
+        val done = questLog.has(r.id, tr.id)
+        val unlocked = lad.take(step).all { questLog.has(r.id, it.second.id) }
+        val line = questLineup(r, step, tier, tr)
+        val team: List<Map<String, Any?>> = line.map { (sid, lv) ->
+            val sp = dex.species(sid)
+            mapOf("id" to sid, "n" to (sp?.displayName ?: "?"), "lv" to lv, "t" to (sp?.types?.map { it.name.lowercase() } ?: emptyList<String>()))
+        }
+        return mapOf(
+            "id" to tr.id, "name" to tr.name, "title" to tr.title, "type" to tr.type, "badge" to tr.badge, "img" to tr.img, "bio" to tr.bio,
+            "done" to done, "locked" to !unlocked, "step" to step + 1, "kind" to tier.kind,
+            "why" to if (unlocked) null else lockReason(r, step),
+            "avgLv" to line.map { it.second }.average().toInt(), "aceLv" to line.maxOf { it.second },
+            "reward" to Economy.reward(tier.base, myLv, roster.team.size.coerceAtLeast(1), done),
+            "team" to team,
+        )
+    }
+
+    private fun questRegionView(id: String): Any {
+        val r = quest.region(id) ?: error("Unknown region.")
+        val myLv = roster.team.maxOfOrNull { it.level } ?: 1
+        val tiers: List<Map<String, Any?>> = r.tiers.map { t ->
+            mapOf("id" to t.id, "name" to t.name, "kind" to t.kind, "trainers" to t.trainers.map { trainerView(r, t, it, myLv) })
+        }
+        val lad = r.ladder
+        return mapOf("id" to r.id, "name" to r.name, "games" to r.games, "tiers" to tiers, "total" to lad.size,
+            "done" to lad.count { questLog.has(id, it.second.id) })
+    }
+
+    private fun lockReason(r: QuestRegion, step: Int): String {
+        val lad = r.ladder
+        val (tier, tr) = lad[step]
+        val prev = lad[step - 1]
+        return when {
+            tier.kind == "champion" -> "Beat the Elite Four first"
+            tier.kind == "elite" && prev.first.kind != "elite" -> "Beat all the ${prev.first.name.lowercase()} first"
+            else -> "Beat ${prev.second.name} first"
+        }
+    }
+
+    /** Starts a battle against a Gym Leader / Elite Four member / Champion. Manual (you choose their move) unless [auto]. */
+    private fun questFight(a: Map<String, Any?>): Any {
+        val r = quest.region(a["region"].str()) ?: error("Unknown region.")
+        val lad = r.ladder
+        val step = lad.indexOfFirst { it.second.id == a["trainer"].str() }
+        require(step >= 0) { "Unknown trainer." }
+        val (tier, tr) = lad[step]
+        require(lad.take(step).all { questLog.has(r.id, it.second.id) }) { lockReason(r, step) + "." }
+        checkTeam()
+        val foe = Roster(6)
+        for ((sid, lv) in questLineup(r, step, tier, tr)) foe.capture(dex, sid, lv)
+        outcomeApplied = false
+        questRun = QuestRun(r.id, tr.id, roster.team.maxOf { it.level }, roster.team.size)
+        link.solo(playerName(a), roster.team.map { it.toJson() }, tr.name, foe.team.map { it.toJson() }, a["auto"] == true)
+        return true
     }
 
     // ---------------------------------------------------------------- capture

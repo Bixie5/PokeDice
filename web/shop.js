@@ -112,40 +112,6 @@ async function shopScreen() {
   await draw();
 }
 
-/** Quest: trainer (NPC) fight results — separate from the shop. */
-async function questScreen() {
-  let w = await rpc('wallet');
-  app.innerHTML = `
-    <div class="topbar"><button class="icon-btn" id="back" aria-label="Back">←</button></div>
-    <div class="wallet ${w.money < 0 ? 'neg' : ''}"><span>Quest</span><b>${yen(w.money)}</b><small>${w.wins} battle win${w.wins === 1 ? '' : 's'}</small></div>
-    <div id="sbody"></div>`;
-  $('#back').onclick = () => (history.length > 1 ? history.back() : (location.hash = '#/'));
-  const refresh = async () => { await questScreen(); };
-  {
-    $('#sbody').innerHTML = `
-      <div class="lobcard">
-        <b>Trainer fight result</b>
-        <p class="muted">Reward = trainer base × your highest Pokémon level × team-size bonus. A repeat win over the same trainer name pays 20%. A loss costs 20 × level × the same bonus.</p>
-        <div class="lbl">Trainer type</div>
-        <select id="ttype" class="textin">${w.trainers.map(t => `<option value="${t.base}">${esc(t.n)} (base ${t.base})</option>`).join('')}</select>
-        <div class="lbl">Trainer name (to spot repeats)</div>
-        <input id="tname" class="textin" maxlength="40" placeholder="e.g. Youngster Joey, Brock">
-        <div class="lbl">Bonus prize (optional)</div>
-        <input id="tbonus" class="textin" type="number" inputmode="numeric" placeholder="0">
-        <div class="btn-row" style="margin-top:12px"><button class="btn danger" id="tloss">I lost</button><button class="btn primary" id="twin">I won</button></div>
-        <p class="note">Uses your team: highest level and team size (${w.teamPercent}% bonus).</p>
-      </div>`;
-    const go = async win => {
-      try {
-        const r = await rpc('npcResult', { win, base: +$('#ttype').value, name: $('#tname').value, bonus: +$('#tbonus').value || 0 });
-        toast(win ? `Won ${yen(r.amount)}${r.repeat ? ' (repeat, 20%)' : ''}` : `Lost ${yen(-r.amount)}`);
-        await refresh();
-      } catch (e) { toast(e.message); }
-    };
-    $('#twin').onclick = () => go(true); $('#tloss').onclick = () => go(false);
-  }
-}
-
 /** Mega Evolution / form change sheet for one of my Pokémon. [p] is its detail, [after] reloads the screen. */
 function formsSheet(p, uid, after) {
   const f = p.forms;

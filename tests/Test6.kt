@@ -214,3 +214,64 @@ fun bigHpTests(assetsDir: String) {
     check("form: roster HP never above normal max after the battle", a.roster.base[0].form == 0 && a.roster.base[0].hp <= a.roster.base[0].maxHp && b.roster.base[0].hp <= b.roster.base[0].maxHp)
     d(a, "bLeave"); d(b, "bLeave")
 }
+
+fun questTests(assetsDir: String) {
+    val dir = File(assetsDir)
+    val dex = PokedexLoader.loadDir(dir, true)
+    val shop = PokedexLoader.loadShop(File(dir, "items.json").readText(), File(dir, "evoreq.json").readText())
+    val qd = PokedexLoader.loadQuest(File(dir, "quest.json").readText())
+    check("quest: 9 regions Kanto..Paldea", qd.regions.map { it.id } == listOf("kanto", "johto", "hoenn", "sinnoh", "unova", "kalos", "alola", "galar", "paldea"))
+    check("quest: every region ends with a champion, gyms come first", qd.regions.all { r -> r.tiers.first().kind == "gym" && r.tiers.last().kind == "champion" })
+    check("quest: all lineups resolve to real species", qd.regions.all { r -> r.ladder.all { (_, t) -> t.team.size in 2..6 && t.team.all { dex.species(it) != null } } })
+    check("quest: Kanto has 8 gyms, 4 elite, 1 champion", qd.region("kanto")!!.tiers.map { it.trainers.size } == listOf(8, 4, 1))
+    check("quest: level scaling grows along the ladder and across regions",
+        Quest.trainerLevel(0, 0, "gym") < Quest.trainerLevel(0, 7, "gym") && Quest.trainerLevel(0, 12, "champion") > Quest.trainerLevel(0, 8, "elite") && Quest.trainerLevel(8, 0, "gym") > Quest.trainerLevel(0, 0, "gym"))
+    check("quest: ace is the highest level", Quest.levels(30, 4) == listOf(29, 30, 31, 32))
+    val qstore = MemStore()
+    val api = Api(dex, qstore, 6, shop, qd)
+    fun d(m: String, a: String = "{}") = Json.parse(api.call(m, a)).obj().let { check(it["ok"] == true) { "$m: ${it["error"]}" }; it["data"] }
+    fun bad(m: String, a: String = "{}") = Json.parse(api.call(m, a)).obj()["ok"] == false
+    check("quest: regions listed with progress", d("questRegions").obj()["regions"].list().size == 9)
+    val rv = d("questRegion", """{"id":"kanto"}""").obj()
+    val ts = rv["tiers"].list().flatMap { it.obj()["trainers"].list() }.map { it.obj() }
+    check("quest: only Brock is open at the start", ts.count { it["locked"] == false } == 1 && ts[0]["name"] == "Brock" && ts[8]["locked"] == true && ts[12]["why"] == "Beat the Elite Four first")
+    check("quest: lineup levels rise gym to gym", ts[0]["aceLv"].int() < ts[7]["aceLv"].int() && ts[7]["aceLv"].int() < ts[12]["aceLv"].int())
+    check("quest: can't challenge before beating the previous", bad("questFight", """{"region":"kanto","trainer":"misty"}"""))
+    check("quest: needs a team", bad("questFight", """{"region":"kanto","trainer":"brock"}"""))
+    // a strong team beats the whole region in order
+    api.call("capture", """{"id":150,"level":100}""")
+    fun fightOnce(region: String, trainer: String): Map<String, Any?> {
+        d("healAll")
+        d("questFight", """{"region":"$region","trainer":"$trainer","auto":true}""")
+        d("bLead", """{"idx":0}""")
+        var g = 0
+        while (!(d("bState").obj()["view"].obj()["over"] == true) && g++ < 80) {
+            val v = d("bState").obj()["view"].obj()
+            if (v["mustReplace"] == true) d("bAct", """{"kind":"switch","n":${v["team"].list().indexOfFirst { it.obj()["fainted"] == false }}}""")
+            else if (v["picked"] == false) {
+                val me = v["team"].list()[v["active"].int()].obj()
+                val best = me["slots"].list().map { it.obj() }.filter { (it["move"] as? Map<*, *>)?.get("c") != "status" }.maxByOrNull { it["value"].int() * (((it["move"] as? Map<*, *>)?.get("mult") as? Number)?.toDouble() ?: 1.0) }?.get("slot").int()
+                d("bAct", """{"kind":"attack","n":$best}""")
+            }
+        }
+        return d("bFinish").obj()
+    }
+    /** Dice make single fights swingy: retry (healing in between) until the quest fight is won. */
+    fun winFight(region: String, trainer: String): Map<String, Any?> {
+        repeat(8) { val r = fightOnce(region, trainer); if (r["quest"].obj()["win"] == true) return r; d("bLeave") }
+        error("never won $trainer")
+    }
+    val r1 = fightOnce("kanto", "brock")
+    val q1 = r1["quest"].obj()
+    check("quest: beating Brock gives the Boulder Badge and money", q1["win"] == true && q1["badge"] == "Boulder Badge" && q1["first"] == true && r1["money"].let { (it as Number).toLong() } > 0L)
+    val money1 = api.wallet.money
+    check("quest: Misty unlocks next", d("questRegion", """{"id":"kanto"}""").obj()["tiers"].list()[0].obj()["trainers"].list()[1].obj()["locked"] == false)
+    d("bLeave")
+    val rr = fightOnce("kanto", "brock")
+    check("quest: rematch pays 20%", rr["quest"].obj()["repeat"] == true && (rr["money"] as Number).toLong() * 5 in (money1 - 1000)..(money1 + 1000) * 5 && api.wallet.wins >= 2)
+    d("bLeave")
+    for (t in listOf("misty", "surge", "erika", "koga", "sabrina", "blaine", "giovanni", "lorelei", "bruno", "agatha", "lance", "blue")) { check("quest: beat $t", winFight("kanto", t)["quest"].obj()["win"] == true); d("bLeave") }
+    val done = d("questRegions").obj()["regions"].list()[0].obj()
+    check("quest: Kanto fully cleared, 8 badges", done["done"].int() == 13 && done["badges"].int() == 8 && done["champion"] == true)
+    check("quest: progress saved and reloaded", Api(dex, qstore, 6, shop, qd).let { it.questLog.has("kanto", "blue") && it.wallet.money == api.wallet.money })
+}

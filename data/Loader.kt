@@ -50,6 +50,8 @@ object PokedexLoader {
         return Pokedex(dex.species.map(::fix), dex.moves, dex.forms.map(::fix), dex.cosmetics.map(::fix), dex.patterns)
     }
 
+    fun loadQuest(json: String?): QuestData = QuestData.parse(json)
+
     fun loadShop(itemsJson: String?, evoJson: String?): Shop = if (itemsJson == null) Shop.EMPTY else Shop.parse(itemsJson, evoJson)
 
     private fun loadRaw(speciesJson: String, movesJson: String, formsJson: String?): Pokedex {

@@ -21,7 +21,7 @@ fun main(args: Array<String>) {
     val api = Api(dex, object : Api.Store {
         override fun load() = rosterFile.takeIf { it.exists() }?.readText()
         override fun save(text: String) = rosterFile.writeText(text)
-    }, 6, PokedexLoader.loadShop(File(root, "assets/items.json").readText(), File(root, "assets/evoreq.json").readText()))
+    }, 6, PokedexLoader.loadShop(File(root, "assets/items.json").readText(), File(root, "assets/evoreq.json").readText()), PokedexLoader.loadQuest(File(root, "assets/quest.json").readText()))
     val web = File(root, "web")
     val spriteCache = ConcurrentHashMap<String, Pair<String, ByteArray>>()
 

@@ -367,3 +367,32 @@ input[type=range] { width: 100%; accent-color: var(--accent); }
 .settings { margin: 8px 18px 28px; display: flex; flex-direction: column; gap: 12px; }
 .total { text-align: center; font-weight: 600; }
 .moneyline { text-align: center; font-weight: 700; margin: 8px 0; }
+
+/* ---- quest ---- */
+.regions { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin: 14px 18px; }
+.region { text-align: left; display: flex; flex-direction: column; gap: 4px; padding: 16px 14px; border-radius: 18px; color: #1f2d4a; box-shadow: var(--shadow); min-height: 112px; }
+.region .rname { font-size: 20px; font-weight: 800; }
+.region small { opacity: .75; font-size: 11px; line-height: 1.25; flex: 1; }
+.rprog { height: 6px; border-radius: 4px; background: rgba(0,0,0,.12); overflow: hidden; }
+.rprog i { display: block; height: 100%; background: #1f2d4a; }
+.rstat { font-size: 12px; font-weight: 600; }
+.tierh { margin: 18px 18px 6px; color: var(--ink2); font-size: 13px; text-transform: uppercase; letter-spacing: .8px; }
+.trainers { display: flex; flex-direction: column; gap: 10px; margin: 0 18px; }
+.trainer { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border-radius: 16px; text-align: left; background: var(--tb, var(--surface)); color: #1f2d4a; box-shadow: var(--shadow); }
+.trainer.locked { opacity: .55; }
+.trainer .tpic { width: 64px; height: 64px; flex: none; display: flex; align-items: flex-end; justify-content: center; }
+.trainer .tpic img { max-width: 100%; max-height: 100%; object-fit: contain; }
+.trainer .tinfo { display: flex; flex-direction: column; min-width: 0; flex: 1; }
+.trainer .tinfo small { opacity: .75; font-size: 12px; }
+.tteam { display: flex; gap: 2px; margin-top: 4px; flex-wrap: wrap; }
+.tp { position: relative; width: 30px; height: 30px; }
+.tp img { width: 30px; height: 30px; object-fit: contain; }
+.tp em { position: absolute; right: -1px; bottom: -2px; font-size: 9px; font-style: normal; font-weight: 700; background: rgba(255,255,255,.85); border-radius: 6px; padding: 0 3px; }
+.tstate { font-size: 20px; }
+.trainer.done .tstate { color: #2e8b57; }
+.tsheet-pic { height: 150px; border-radius: 16px; background: var(--tb, var(--surface)); display: flex; align-items: flex-end; justify-content: center; }
+.tsheet-pic img { max-height: 140px; max-width: 80%; object-fit: contain; }
+.tlineup { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 6px 0 10px; }
+.tl { display: flex; flex-direction: column; align-items: center; text-align: center; padding: 6px 4px; border-radius: 12px; background: var(--tb, var(--surface)); color: #1f2d4a; font-size: 12px; }
+.tl img { width: 52px; height: 52px; object-fit: contain; }
+.questline { text-align: center; font-weight: 700; margin: 8px 0; }
